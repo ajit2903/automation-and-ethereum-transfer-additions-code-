@@ -1,3 +1,5 @@
+import BlockFeed from './components/block-feed'
+
 const suppliedWithdrawalAddress = '0x9B7625Eb97AC328BAAcBbabCBCB14bcc7f06479C'
 
 export default function Home() {
@@ -34,14 +36,15 @@ export default function Home() {
         }}
       >
         <h2 id="blocks-heading" style={{ marginTop: 0, fontSize: '1.2rem' }}>
-          Browse public mainnet blocks
+          Latest Ethereum mainnet blocks
         </h2>
         <p>
-          Ethereum mainnet blocks are public and can be viewed in a block explorer. This does not
-          grant control over blocks, validator payouts, or other users&apos; funds.
+          Recent blocks update automatically. This read-only feed does not grant control over
+          blocks, validator payouts, or other users&apos; funds.
         </p>
+        <BlockFeed />
         <a href="https://etherscan.io/blocks" target="_blank" rel="noreferrer">
-          View Ethereum mainnet blocks on Etherscan
+          Open the Ethereum mainnet block explorer on Etherscan
         </a>
       </section>
 
