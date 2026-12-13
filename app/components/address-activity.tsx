@@ -69,7 +69,8 @@ export default function AddressActivity({ address }: { address: string }) {
   const [watchedAddress, setWatchedAddress] = useState(address)
   const [draftAddress, setDraftAddress] = useState('')
   const [draftLabel, setDraftLabel] = useState('')
-  const [balancesByAddress, setBalancesByAddress] = useState<Record<string, string>>({})
+  const [detailsByAddress, setDetailsByAddress] = useState<Record<string, AddressPayload>>({})
+  const [viewAllCombined, setViewAllCombined] = useState(true)
   const [data, setData] = useState<AddressPayload | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(true)
@@ -117,50 +118,67 @@ export default function AddressActivity({ address }: { address: string }) {
     let active = true
     let controller: AbortController | null = null
 
-    const loadAddress = async () => {
+    const fetchOneAddress = async (target: string, signal: AbortSignal): Promise<AddressPayload> => {
+      const response = await fetch(`/api/address?address=${encodeURIComponent(target)}`, {
+        cache: 'no-store',
+        signal,
+      })
+      const contentType = response.headers.get('content-type') ?? ''
+      if (!contentType.includes('application/json')) {
+        throw new Error(`Address service returned an unexpected response (HTTP ${response.status}).`)
+      }
+      const payload = (await response.json()) as Partial<AddressPayload> & { error?: string }
+      if (!response.ok) {
+        throw new Error(payload.error || 'Unable to check Ethereum mainnet address right now.')
+      }
+      return {
+        address: payload.address ?? target,
+        balanceWei: payload.balanceWei ?? '0',
+        balanceEth: payload.balanceEth ?? '0',
+        transactions: Array.isArray(payload.transactions) ? payload.transactions : [],
+        withdrawals: Array.isArray(payload.withdrawals) ? payload.withdrawals : [],
+      }
+    }
+
+    const loadAll = async () => {
       if (controller) return
       controller = new AbortController()
+      const signal = controller.signal
       setIsRefreshing(true)
       setError(null)
 
       try {
-        const response = await fetch(
-          `/api/address?address=${encodeURIComponent(watchedAddress)}`,
-          {
-            cache: 'no-store',
-            signal: controller.signal,
-          },
-        )
-        const contentType = response.headers.get('content-type') ?? ''
-        if (!contentType.includes('application/json')) {
-          throw new Error(
-            `Address service returned an unexpected response (HTTP ${response.status}).`,
+        const selectedPayload = await fetchOneAddress(watchedAddress, signal)
+        if (!active) return
+
+        setData(selectedPayload)
+        setDetailsByAddress((prev) => ({
+          ...prev,
+          [selectedPayload.address.toLowerCase()]: selectedPayload,
+        }))
+        setUpdatedAt(new Date())
+
+        const others = savedList
+          .map((item) => item.address)
+          .filter((addr) => addr.toLowerCase() !== watchedAddress.toLowerCase())
+
+        if (others.length > 0) {
+          const settled = await Promise.allSettled(
+            others.map((addr) => fetchOneAddress(addr, signal)),
           )
-        }
-        const payload = (await response.json()) as Partial<AddressPayload> & { error?: string }
-
-        if (!response.ok) {
-          throw new Error(payload.error || 'Unable to check Ethereum mainnet address right now.')
-        }
-
-        if (active) {
-          const resolvedAddress = payload.address ?? watchedAddress
-          const bal = payload.balanceEth ?? '0'
-          setData({
-            address: resolvedAddress,
-            balanceWei: payload.balanceWei ?? '0',
-            balanceEth: bal,
-            transactions: Array.isArray(payload.transactions) ? payload.transactions : [],
-            withdrawals: Array.isArray(payload.withdrawals) ? payload.withdrawals : [],
+          if (!active) return
+          setDetailsByAddress((prev) => {
+            const next = { ...prev }
+            for (const result of settled) {
+              if (result.status === 'fulfilled') {
+                next[result.value.address.toLowerCase()] = result.value
+              }
+            }
+            return next
           })
-          setBalancesByAddress((prev) => ({
-            ...prev,
-            [resolvedAddress.toLowerCase()]: bal,
-          }))
-          setUpdatedAt(new Date())
         }
       } catch (loadError) {
-        if (active && !controller?.signal.aborted) {
+        if (active && !signal.aborted) {
           setError(
             loadError instanceof Error
               ? loadError.message
@@ -173,24 +191,62 @@ export default function AddressActivity({ address }: { address: string }) {
       }
     }
 
-    void loadAddress()
-    const interval = window.setInterval(() => void loadAddress(), 15_000)
+    void loadAll()
+    const interval = window.setInterval(() => void loadAll(), 15_000)
 
     return () => {
       active = false
       window.clearInterval(interval)
       controller?.abort()
     }
-  }, [watchedAddress, refreshKey])
+  }, [watchedAddress, savedList, refreshKey])
+
+  const activeTransactions = useMemo<Array<AddressTx & { trackedOwner?: string }>>(() => {
+    if (viewAllCombined && savedList.length > 1) {
+      const seen = new Set<string>()
+      const merged: Array<AddressTx & { trackedOwner?: string }> = []
+      for (const item of savedList) {
+        const payload = detailsByAddress[item.address.toLowerCase()]
+        if (!payload) continue
+        for (const tx of payload.transactions) {
+          const dedupeKey = `${tx.hash}-${tx.kind ?? 'normal'}-${item.address.toLowerCase()}`
+          if (seen.has(dedupeKey)) continue
+          seen.add(dedupeKey)
+          merged.push({ ...tx, trackedOwner: item.label })
+        }
+      }
+      return merged
+        .sort((a, b) => {
+          const ta = a.timestamp ? Date.parse(a.timestamp) : 0
+          const tb = b.timestamp ? Date.parse(b.timestamp) : 0
+          return tb - ta
+        })
+        .slice(0, 50)
+    }
+    return data ? data.transactions : []
+  }, [viewAllCombined, savedList, detailsByAddress, data])
+
+  const activeWithdrawals = useMemo<AddressWithdrawal[]>(() => {
+    if (viewAllCombined && savedList.length > 1) {
+      const merged: AddressWithdrawal[] = []
+      for (const item of savedList) {
+        const payload = detailsByAddress[item.address.toLowerCase()]
+        if (!payload) continue
+        merged.push(...payload.withdrawals)
+      }
+      return merged.slice(0, 30)
+    }
+    return data ? data.withdrawals : []
+  }, [viewAllCombined, savedList, detailsByAddress, data])
 
   const clientSummaries = useMemo<ClientSummary[]>(() => {
-    if (!data) return []
+    if (activeTransactions.length === 0) return []
     const map = new Map<
       string,
       { clientAddress: string; count: number; totalWei: bigint; lastTimestamp: string | null }
     >()
 
-    for (const tx of data.transactions) {
+    for (const tx of activeTransactions) {
       if (tx.direction !== 'in') continue
       const key = tx.from.toLowerCase()
       const wei = tx.valueWei && /^\d+$/.test(tx.valueWei) ? BigInt(tx.valueWei) : BigInt(0)
@@ -223,7 +279,7 @@ export default function AddressActivity({ address }: { address: string }) {
         totalEth: formatWeiBigIntToEth(entry.totalWei),
         lastTimestamp: entry.lastTimestamp,
       }))
-  }, [data])
+  }, [activeTransactions])
 
   const handleCopyAddress = async () => {
     try {
@@ -271,7 +327,7 @@ export default function AddressActivity({ address }: { address: string }) {
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
           {savedList.map((item) => {
             const active = item.address.toLowerCase() === watchedAddress.toLowerCase()
-            const bal = balancesByAddress[item.address.toLowerCase()]
+            const bal = detailsByAddress[item.address.toLowerCase()]?.balanceEth
             const isPrimary = item.address.toLowerCase() === address.toLowerCase()
             return (
               <div
@@ -383,6 +439,95 @@ export default function AddressActivity({ address }: { address: string }) {
             Add &amp; Inspect
           </button>
         </form>
+
+        <div style={{ overflowX: 'auto', marginTop: '0.85rem' }}>
+          <table
+            style={{
+              width: '100%',
+              borderCollapse: 'collapse',
+              textAlign: 'left',
+              fontSize: '0.83rem',
+            }}
+          >
+            <thead>
+              <tr>
+                {['Label', 'Address', 'Balance', 'Incoming', 'Total Txs', 'Withdrawals', 'Action'].map(
+                  (heading) => (
+                    <th
+                      key={heading}
+                      scope="col"
+                      style={{
+                        padding: '0.45rem 0.5rem',
+                        borderBottom: '1px solid #d8deea',
+                        color: '#526078',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {heading}
+                    </th>
+                  ),
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {savedList.map((item) => {
+                const detail = detailsByAddress[item.address.toLowerCase()]
+                const incomingCount = detail
+                  ? detail.transactions.filter((tx) => tx.direction === 'in').length
+                  : null
+                const isSelected = item.address.toLowerCase() === watchedAddress.toLowerCase()
+                return (
+                  <tr
+                    key={`overview-${item.address}`}
+                    style={{ background: isSelected ? '#f8fafc' : 'transparent' }}
+                  >
+                    <td style={{ padding: '0.45rem 0.5rem', borderBottom: '1px solid #e8ecf2', fontWeight: 600 }}>
+                      {item.label}
+                    </td>
+                    <td style={{ padding: '0.45rem 0.5rem', borderBottom: '1px solid #e8ecf2', fontFamily: 'monospace' }}>
+                      <a href={`https://etherscan.io/address/${item.address}`} target="_blank" rel="noreferrer">
+                        {shortenHash(item.address)}
+                      </a>
+                    </td>
+                    <td style={{ padding: '0.45rem 0.5rem', borderBottom: '1px solid #e8ecf2', whiteSpace: 'nowrap' }}>
+                      {detail ? `${detail.balanceEth} ETH` : 'Loading…'}
+                    </td>
+                    <td style={{ padding: '0.45rem 0.5rem', borderBottom: '1px solid #e8ecf2' }}>
+                      {incomingCount !== null ? incomingCount : '…'}
+                    </td>
+                    <td style={{ padding: '0.45rem 0.5rem', borderBottom: '1px solid #e8ecf2' }}>
+                      {detail ? detail.transactions.length : '…'}
+                    </td>
+                    <td style={{ padding: '0.45rem 0.5rem', borderBottom: '1px solid #e8ecf2' }}>
+                      {detail ? detail.withdrawals.length : '…'}
+                    </td>
+                    <td style={{ padding: '0.45rem 0.5rem', borderBottom: '1px solid #e8ecf2' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWatchedAddress(item.address)
+                          setViewAllCombined(false)
+                        }}
+                        style={{
+                          padding: '0.25rem 0.55rem',
+                          border: '1px solid #9aa8bd',
+                          borderRadius: '5px',
+                          background: '#fff',
+                          color: '#172033',
+                          cursor: 'pointer',
+                          fontSize: '0.78rem',
+                          touchAction: 'manipulation',
+                        }}
+                      >
+                        Details
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div
@@ -474,16 +619,49 @@ export default function AddressActivity({ address }: { address: string }) {
       )}
 
       <div style={{ marginBottom: '1rem', minHeight: '3.25rem' }}>
-        <strong style={{ display: 'block', marginBottom: '0.4rem', fontSize: '0.95rem' }}>
-          Incoming Clients Summary ({clientSummaries.length})
-        </strong>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.5rem',
+            marginBottom: '0.4rem',
+          }}
+        >
+          <strong style={{ fontSize: '0.95rem' }}>
+            Incoming Clients Summary ({clientSummaries.length})
+          </strong>
+          {savedList.length > 1 && (
+            <button
+              type="button"
+              onClick={() => setViewAllCombined((v) => !v)}
+              style={{
+                padding: '0.25rem 0.6rem',
+                border: '1px solid #9aa8bd',
+                borderRadius: '5px',
+                background: viewAllCombined ? '#172033' : '#fff',
+                color: viewAllCombined ? '#fff' : '#172033',
+                cursor: 'pointer',
+                fontSize: '0.78rem',
+                touchAction: 'manipulation',
+              }}
+            >
+              {viewAllCombined ? 'Showing: All Tracked Wallets' : 'Showing: Selected Wallet Only'}
+            </button>
+          )}
+        </div>
         {!data ? (
           <p style={{ margin: 0, color: '#526078', fontSize: '0.9rem' }}>
             {isRefreshing ? 'Loading incoming client transfers…' : 'Waiting for address data.'}
           </p>
         ) : clientSummaries.length === 0 ? (
           <p style={{ margin: 0, color: '#526078', fontSize: '0.9rem' }}>
-            No incoming client transfers detected for this address yet.
+            No incoming client transfers found on{' '}
+            {viewAllCombined && savedList.length > 1 ? 'your tracked addresses' : 'this address'}{' '}
+            yet. If your clients sent ETH to your old wallet or hold ETH in their own wallets, add
+            those <code>0x...</code> addresses in the form above to view all their balances and
+            transactions here.
           </p>
         ) : (
             <div style={{ overflowX: 'auto' }}>
@@ -577,10 +755,10 @@ export default function AddressActivity({ address }: { address: string }) {
           )}
         </div>
 
-      {data && data.transactions.length > 0 && (
+      {activeTransactions.length > 0 && (
         <div style={{ overflowX: 'auto', marginTop: '0.75rem' }}>
           <strong style={{ display: 'block', marginBottom: '0.4rem', fontSize: '0.95rem' }}>
-            All Recent Transactions ({data.transactions.length})
+            All Recent Transactions ({activeTransactions.length})
           </strong>
           <table
             style={{
@@ -609,8 +787,8 @@ export default function AddressActivity({ address }: { address: string }) {
               </tr>
             </thead>
             <tbody>
-              {data.transactions.map((tx, idx) => (
-                <tr key={`${tx.hash}-${tx.kind ?? 'normal'}-${idx}`}>
+              {activeTransactions.map((tx, idx) => (
+                <tr key={`${tx.hash}-${tx.kind ?? 'normal'}-${tx.trackedOwner ?? ''}-${idx}`}>
                   <td style={{ padding: '0.5rem', borderBottom: '1px solid #e8ecf2' }}>
                     <a
                       href={`https://etherscan.io/tx/${tx.hash}`}
@@ -671,10 +849,10 @@ export default function AddressActivity({ address }: { address: string }) {
         </div>
       )}
 
-      {data && data.withdrawals.length > 0 && (
+      {activeWithdrawals.length > 0 && (
         <div style={{ overflowX: 'auto', marginTop: '0.75rem' }}>
           <strong style={{ display: 'block', marginBottom: '0.4rem', fontSize: '0.95rem' }}>
-            Recent Validator Withdrawals ({data.withdrawals.length})
+            Recent Validator Withdrawals ({activeWithdrawals.length})
           </strong>
           <table
             style={{
@@ -703,8 +881,8 @@ export default function AddressActivity({ address }: { address: string }) {
               </tr>
             </thead>
             <tbody>
-              {data.withdrawals.map((wd) => (
-                <tr key={wd.index}>
+              {activeWithdrawals.map((wd, idx) => (
+                <tr key={`${wd.index}-${idx}`}>
                   <td style={{ padding: '0.5rem', borderBottom: '1px solid #e8ecf2' }}>
                     {wd.validatorIndex ?? 'Unavailable'}
                   </td>
