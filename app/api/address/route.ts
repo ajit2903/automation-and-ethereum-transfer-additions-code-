@@ -53,7 +53,10 @@ async function fetchJsonWithTimeout(url: string, timeoutMs: number): Promise<unk
   try {
     const res = await fetch(url, {
       cache: 'no-store',
-      headers: { Accept: 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'eth-validator-console/1.0',
+      },
       signal: AbortSignal.timeout(timeoutMs),
     })
     if (!res.ok) return null
@@ -75,7 +78,7 @@ async function fetchRpcBalanceWei(address: string): Promise<string | null> {
         method: 'eth_getBalance',
         params: [address, 'latest'],
       }),
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(3000),
     })
     if (!res.ok) return null
     const data = (await res.json()) as { result?: unknown }
@@ -101,10 +104,10 @@ export async function GET(request: NextRequest) {
   const base = `https://eth.blockscout.com/api/v2/addresses/${targetAddress}`
 
   const [addrJson, txJson, internalJson, wdJson] = await Promise.all([
-    fetchJsonWithTimeout(base, 10000),
-    fetchJsonWithTimeout(`${base}/transactions`, 10000),
-    fetchJsonWithTimeout(`${base}/internal-transactions`, 4500),
-    fetchJsonWithTimeout(`${base}/withdrawals`, 6000),
+    fetchJsonWithTimeout(base, 5500),
+    fetchJsonWithTimeout(`${base}/transactions`, 6500),
+    fetchJsonWithTimeout(`${base}/internal-transactions`, 4000),
+    fetchJsonWithTimeout(`${base}/withdrawals`, 4500),
   ])
 
   let balanceWei: string | null = null
