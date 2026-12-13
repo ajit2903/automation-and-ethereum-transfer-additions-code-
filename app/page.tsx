@@ -1,4 +1,6 @@
+
 import BlockFeed from './components/block-feed'
+import LighthouseConfigGuide from './components/lighthouse-config-guide'
 
 const suppliedWithdrawalAddress = '0x9B7625Eb97AC328BAAcBbabCBCB14bcc7f06479C'
 
@@ -130,8 +132,9 @@ export default function Home() {
         <p>
           The withdrawal address controls where validator withdrawals are paid. Lighthouse’s
           suggested fee recipient is a separate setting for execution-layer tips and builder
-          payments on blocks your validator proposes. This page configures neither setting.
+          payments on future blocks your validator proposes. This page configures neither setting.
         </p>
+        <LighthouseConfigGuide defaultAddress={suppliedWithdrawalAddress} />
       </section>
 
       <p
