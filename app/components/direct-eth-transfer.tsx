@@ -13,7 +13,13 @@ declare global {
 }
 
 type DirectEthTransferProps = {
-  recipientAddress: string
+  defaultRecipient: string
+}
+
+const WEI_PER_ETH = BigInt('1000000000000000000')
+
+function isValidEthAddress(value: string) {
+  return /^0x[a-fA-F0-9]{40}$/.test(value.trim())
 }
 
 function parseEthToWeiHex(amountInput: string): string | null {
@@ -22,24 +28,48 @@ function parseEthToWeiHex(amountInput: string): string | null {
 
   const [wholePart, fracPart = ''] = trimmed.split('.')
   const paddedFrac = fracPart.padEnd(18, '0')
-  const wei = BigInt(wholePart) * BigInt('1000000000000000000') + BigInt(paddedFrac)
+  const wei = BigInt(wholePart) * WEI_PER_ETH + BigInt(paddedFrac)
 
   if (wei <= BigInt(0)) return null
   return `0x${wei.toString(16)}`
 }
 
-export default function DirectEthTransfer({ recipientAddress }: DirectEthTransferProps) {
+function formatHexWeiToEth(hexBalance: unknown): string {
+  if (typeof hexBalance !== 'string' || !/^0x[0-9a-fA-F]+$/.test(hexBalance)) return '0'
+  const wei = BigInt(hexBalance)
+  const whole = wei / WEI_PER_ETH
+  const remainder = wei % WEI_PER_ETH
+  if (remainder === BigInt(0)) return whole.toString()
+  const frac = remainder.toString().padStart(18, '0').slice(0, 6).replace(/0+$/, '')
+  return frac ? `${whole.toString()}.${frac}` : whole.toString()
+}
+
+export default function DirectEthTransfer({ defaultRecipient }: DirectEthTransferProps) {
   const [account, setAccount] = useState<string | null>(null)
   const [chainId, setChainId] = useState<string | null>(null)
+  const [walletBalanceEth, setWalletBalanceEth] = useState<string | null>(null)
+  const [recipient, setRecipient] = useState(defaultRecipient)
   const [amountEth, setAmountEth] = useState('')
   const [isBusy, setIsBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<string | null>(null)
 
+  const refreshWalletState = async (address: string) => {
+    if (!window.ethereum) return
+    const [currentChain, hexBal] = await Promise.all([
+      window.ethereum.request({ method: 'eth_chainId' }),
+      window.ethereum.request({ method: 'eth_getBalance', params: [address, 'latest'] }),
+    ])
+    setChainId(typeof currentChain === 'string' ? currentChain : null)
+    setWalletBalanceEth(formatHexWeiToEth(hexBal))
+  }
+
   const connectWallet = async () => {
     setError(null)
     if (typeof window === 'undefined' || !window.ethereum) {
-      setError('No browser wallet detected. Install or open MetaMask / an EIP-1193 wallet.')
+      setError(
+        'No browser wallet detected. Open this page in a desktop browser with MetaMask, or inside your mobile wallet app browser.',
+      )
       return
     }
 
@@ -48,17 +78,13 @@ export default function DirectEthTransfer({ recipientAddress }: DirectEthTransfe
       const accounts = (await window.ethereum.request({
         method: 'eth_requestAccounts',
       })) as unknown
-      const currentChain = (await window.ethereum.request({
-        method: 'eth_chainId',
-      })) as unknown
 
       if (Array.isArray(accounts) && typeof accounts[0] === 'string') {
         setAccount(accounts[0])
+        await refreshWalletState(accounts[0])
       } else {
         throw new Error('Wallet did not return an account address.')
       }
-
-      setChainId(typeof currentChain === 'string' ? currentChain : null)
     } catch (walletError) {
       setError(walletError instanceof Error ? walletError.message : 'Unable to connect wallet.')
     } finally {
@@ -67,7 +93,7 @@ export default function DirectEthTransfer({ recipientAddress }: DirectEthTransfe
   }
 
   const switchToMainnet = async () => {
-    if (!window.ethereum) return
+    if (!window.ethereum || !account) return
     setError(null)
     setIsBusy(true)
     try {
@@ -75,7 +101,7 @@ export default function DirectEthTransfer({ recipientAddress }: DirectEthTransfe
         method: 'wallet_switchEthereumChain',
         params: [{ chainId: '0x1' }],
       })
-      setChainId('0x1')
+      await refreshWalletState(account)
     } catch (switchError) {
       setError(
         switchError instanceof Error
@@ -93,12 +119,18 @@ export default function DirectEthTransfer({ recipientAddress }: DirectEthTransfe
     setTxHash(null)
 
     if (!window.ethereum || !account) {
-      setError('Connect a browser wallet first.')
+      setError('Connect your browser wallet first.')
       return
     }
 
     if (chainId !== '0x1') {
       setError('Switch your wallet to Ethereum mainnet (Chain ID 1) before sending.')
+      return
+    }
+
+    const cleanRecipient = recipient.trim()
+    if (!isValidEthAddress(cleanRecipient)) {
+      setError('Recipient must be a valid 42-character 0x Ethereum address.')
       return
     }
 
@@ -115,7 +147,7 @@ export default function DirectEthTransfer({ recipientAddress }: DirectEthTransfe
         params: [
           {
             from: account,
-            to: recipientAddress,
+            to: cleanRecipient,
             value: valueHex,
           },
         ],
@@ -127,6 +159,7 @@ export default function DirectEthTransfer({ recipientAddress }: DirectEthTransfe
 
       setTxHash(hash)
       setAmountEth('')
+      await refreshWalletState(account)
     } catch (txError) {
       setError(txError instanceof Error ? txError.message : 'Transaction was cancelled or failed.')
     } finally {
@@ -135,14 +168,11 @@ export default function DirectEthTransfer({ recipientAddress }: DirectEthTransfe
   }
 
   return (
-    <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid #d8deea' }}>
-      <h3 style={{ margin: '0 0 0.5rem', fontSize: '1rem' }}>
-        Send direct ETH transfer from your wallet
-      </h3>
+    <div>
       <p style={{ margin: '0 0 0.75rem', color: '#526078', fontSize: '0.9rem' }}>
-        Connect a browser wallet (such as MetaMask) to send an on-chain Ethereum mainnet ETH
-        transfer directly to <code>{recipientAddress}</code>. Your wallet signs locally; this page
-        never sees your keys.
+        Connect your own Ethereum wallet (for example, your old wallet or a client wallet) to check
+        its live balance and send an on-chain Ethereum Mainnet transfer directly to{' '}
+        <code>{defaultRecipient}</code>. Transactions are signed locally inside your wallet.
       </p>
 
       {!account ? (
@@ -151,7 +181,7 @@ export default function DirectEthTransfer({ recipientAddress }: DirectEthTransfe
           onClick={() => void connectWallet()}
           disabled={isBusy}
           style={{
-            padding: '0.55rem 0.9rem',
+            padding: '0.55rem 0.95rem',
             border: '1px solid #172033',
             borderRadius: '6px',
             background: '#172033',
@@ -164,13 +194,30 @@ export default function DirectEthTransfer({ recipientAddress }: DirectEthTransfe
         </button>
       ) : (
         <form onSubmit={(event) => void sendTransfer(event)}>
-          <p style={{ margin: '0 0 0.5rem', fontSize: '0.85rem', color: '#526078' }}>
-            Connected: <code style={{ overflowWrap: 'anywhere' }}>{account}</code> · Network:{' '}
-            <strong>{chainId === '0x1' ? 'Ethereum Mainnet' : chainId ?? 'Unknown'}</strong>
-          </p>
+          <div
+            style={{
+              padding: '0.75rem 0.9rem',
+              background: '#f1f5f9',
+              borderRadius: '8px',
+              marginBottom: '0.85rem',
+              fontSize: '0.85rem',
+            }}
+          >
+            <div style={{ overflowWrap: 'anywhere' }}>
+              Connected wallet: <code>{account}</code>
+            </div>
+            <div style={{ marginTop: '0.25rem', color: '#526078' }}>
+              Network: <strong>{chainId === '0x1' ? 'Ethereum Mainnet' : chainId ?? 'Unknown'}</strong>
+              {walletBalanceEth !== null && (
+                <>
+                  {' · '}Balance: <strong>{walletBalanceEth} ETH</strong>
+                </>
+              )}
+            </div>
+          </div>
 
           {chainId !== '0x1' && (
-            <div style={{ marginBottom: '0.75rem' }}>
+            <div style={{ marginBottom: '0.85rem' }}>
               <button
                 type="button"
                 onClick={() => void switchToMainnet()}
@@ -190,19 +237,38 @@ export default function DirectEthTransfer({ recipientAddress }: DirectEthTransfe
             </div>
           )}
 
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: '0.5rem',
-              alignItems: 'center',
-            }}
-          >
-            <label htmlFor="eth-amount-input" style={{ fontSize: '0.9rem', fontWeight: 600 }}>
+          <div style={{ marginBottom: '0.75rem' }}>
+            <label
+              htmlFor="wallet-recipient-input"
+              style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.3rem' }}
+            >
+              Destination address
+            </label>
+            <input
+              id="wallet-recipient-input"
+              type="text"
+              value={recipient}
+              onChange={(event) => setRecipient(event.target.value)}
+              spellCheck={false}
+              style={{
+                width: '100%',
+                boxSizing: 'border-box',
+                padding: '0.5rem 0.7rem',
+                border: '1px solid #9aa8bd',
+                borderRadius: '6px',
+                fontFamily: 'monospace',
+                fontSize: '0.85rem',
+                touchAction: 'manipulation',
+              }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <label htmlFor="wallet-amount-input" style={{ fontSize: '0.9rem', fontWeight: 600 }}>
               Amount (ETH):
             </label>
             <input
-              id="eth-amount-input"
+              id="wallet-amount-input"
               type="text"
               inputMode="decimal"
               placeholder="0.01"
