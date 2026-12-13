@@ -1,5 +1,5 @@
-
 import BlockFeed from './components/block-feed'
+import DirectEthTransfer from './components/direct-eth-transfer'
 import LighthouseConfigGuide from './components/lighthouse-config-guide'
 
 const suppliedWithdrawalAddress = '0x9B7625Eb97AC328BAAcBbabCBCB14bcc7f06479C'
@@ -65,10 +65,12 @@ export default function Home() {
         <code style={{ display: 'block', overflowWrap: 'anywhere' }}>
           {suppliedWithdrawalAddress}
         </code>
-        <p style={{ marginBottom: 0, color: '#526078' }}>
-          This page only displays the address. It does not configure a validator or prove who
-          controls the address.
+        <p style={{ color: '#526078' }}>
+          Verify this address carefully before sending ETH or using it in a validator setup. Direct
+          transfers below go straight to this address; 32-ETH validator staking deposits must still
+          be submitted through the official Ethereum Staking Launchpad.
         </p>
+        <DirectEthTransfer recipientAddress={suppliedWithdrawalAddress} />
       </section>
 
       <section aria-labelledby="steps-heading" style={{ marginBottom: '1.5rem' }}>
@@ -146,9 +148,9 @@ export default function Home() {
           background: '#fff8e6',
         }}
       >
-        This is an informational guide only. It does not connect to Lighthouse or Titan Builder,
-        create validator keys, submit a deposit, change an existing validator, or send ETH.
-        Previously confirmed blocks and payouts cannot be rerouted.
+        Direct ETH transfers use your connected browser wallet locally. This site still does not
+        connect to Lighthouse or Titan Builder, create validator keys, submit 32-ETH Beacon Chain
+        deposits, or reroute previously confirmed blocks and payouts.
       </p>
     </main>
   )
