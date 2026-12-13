@@ -90,8 +90,9 @@ export async function GET() {
       cache: 'no-store',
       headers: {
         Accept: 'application/json',
+        'User-Agent': 'eth-validator-console/1.0',
       },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(7500),
     })
 
     if (!response.ok) {
