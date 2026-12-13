@@ -473,16 +473,19 @@ export default function AddressActivity({ address }: { address: string }) {
         </p>
       )}
 
-      {data && (
-        <div style={{ marginBottom: '1rem' }}>
-          <strong style={{ display: 'block', marginBottom: '0.4rem', fontSize: '0.95rem' }}>
-            Incoming Clients Summary ({clientSummaries.length})
-          </strong>
-          {clientSummaries.length === 0 ? (
-            <p style={{ margin: 0, color: '#526078', fontSize: '0.9rem' }}>
-              No incoming client transfers detected for this address yet.
-            </p>
-          ) : (
+      <div style={{ marginBottom: '1rem', minHeight: '3.25rem' }}>
+        <strong style={{ display: 'block', marginBottom: '0.4rem', fontSize: '0.95rem' }}>
+          Incoming Clients Summary ({clientSummaries.length})
+        </strong>
+        {!data ? (
+          <p style={{ margin: 0, color: '#526078', fontSize: '0.9rem' }}>
+            {isRefreshing ? 'Loading incoming client transfers…' : 'Waiting for address data.'}
+          </p>
+        ) : clientSummaries.length === 0 ? (
+          <p style={{ margin: 0, color: '#526078', fontSize: '0.9rem' }}>
+            No incoming client transfers detected for this address yet.
+          </p>
+        ) : (
             <div style={{ overflowX: 'auto' }}>
               <table
                 style={{
@@ -573,7 +576,6 @@ export default function AddressActivity({ address }: { address: string }) {
             </div>
           )}
         </div>
-      )}
 
       {data && data.transactions.length > 0 && (
         <div style={{ overflowX: 'auto', marginTop: '0.75rem' }}>
