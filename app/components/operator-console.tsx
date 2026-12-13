@@ -65,6 +65,8 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
           border: '1px solid #d8deea',
           borderRadius: '12px',
           background: '#fff',
+          minHeight: '420px',
+          contain: 'layout',
         }}
       >
         {activeTab === 'monitor' && (
