@@ -1,0 +1,738 @@
+'use client'
+
+import { useEffect, useMemo, useState } from 'react'
+
+type AddressTx = {
+  hash: string
+  kind?: 'normal' | 'internal'
+  timestamp: string | null
+  from: string
+  to: string | null
+  valueWei?: string
+  valueEth: string
+  status: string
+  direction: 'in' | 'out' | 'self' | 'other'
+}
+
+type AddressWithdrawal = {
+  index: string
+  validatorIndex: string | null
+  blockNumber: string | null
+  timestamp: string | null
+  amountEth: string
+}
+
+type AddressPayload = {
+  address: string
+  balanceWei: string
+  balanceEth: string
+  transactions: AddressTx[]
+  withdrawals: AddressWithdrawal[]
+}
+
+type ClientSummary = {
+  clientAddress: string
+  count: number
+  totalEth: string
+  lastTimestamp: string | null
+}
+
+type SavedAddress = {
+  address: string
+  label: string
+}
+
+const STORAGE_KEY = 'eth_console_watched_addresses_v1'
+const WEI_PER_ETH = BigInt('1000000000000000000')
+
+function isValidEthAddress(value: string) {
+  return /^0x[a-fA-F0-9]{40}$/.test(value.trim())
+}
+
+function shortenHash(value: string) {
+  if (value.length <= 16) return value
+  return `${value.slice(0, 8)}…${value.slice(-6)}`
+}
+
+function formatWeiBigIntToEth(wei: bigint): string {
+  const whole = wei / WEI_PER_ETH
+  const remainder = wei % WEI_PER_ETH
+  if (remainder === BigInt(0)) return whole.toString()
+  const frac = remainder.toString().padStart(18, '0').slice(0, 6).replace(/0+$/, '')
+  return frac ? `${whole.toString()}.${frac}` : whole.toString()
+}
+
+export default function AddressActivity({ address }: { address: string }) {
+  const [savedList, setSavedList] = useState<SavedAddress[]>([
+    { address, label: 'Primary New Address' },
+  ])
+  const [watchedAddress, setWatchedAddress] = useState(address)
+  const [draftAddress, setDraftAddress] = useState('')
+  const [draftLabel, setDraftLabel] = useState('')
+  const [balancesByAddress, setBalancesByAddress] = useState<Record<string, string>>({})
+  const [data, setData] = useState<AddressPayload | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [isRefreshing, setIsRefreshing] = useState(true)
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY)
+      if (!raw) return
+      const parsed = JSON.parse(raw) as unknown
+      if (!Array.isArray(parsed)) return
+      const valid = parsed.filter(
+        (item): item is SavedAddress =>
+          typeof item === 'object' &&
+          item !== null &&
+          typeof (item as SavedAddress).address === 'string' &&
+          isValidEthAddress((item as SavedAddress).address) &&
+          typeof (item as SavedAddress).label === 'string',
+      )
+      if (valid.length > 0) {
+        const hasPrimary = valid.some(
+          (item) => item.address.toLowerCase() === address.toLowerCase(),
+        )
+        setSavedList(
+          hasPrimary ? valid : [{ address, label: 'Primary New Address' }, ...valid],
+        )
+      }
+    } catch {
+      // Ignore storage read issues
+    }
+  }, [address])
+
+  const persistSavedList = (next: SavedAddress[]) => {
+    setSavedList(next)
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+    } catch {
+      // Ignore storage write issues
+    }
+  }
+
+  useEffect(() => {
+    let active = true
+    let controller: AbortController | null = null
+
+    const loadAddress = async () => {
+      if (controller) return
+      controller = new AbortController()
+      setIsRefreshing(true)
+      setError(null)
+
+      try {
+        const response = await fetch(
+          `/api/address?address=${encodeURIComponent(watchedAddress)}`,
+          {
+            cache: 'no-store',
+            signal: controller.signal,
+          },
+        )
+        const contentType = response.headers.get('content-type') ?? ''
+        if (!contentType.includes('application/json')) {
+          throw new Error(
+            `Address service returned an unexpected response (HTTP ${response.status}).`,
+          )
+        }
+        const payload = (await response.json()) as Partial<AddressPayload> & { error?: string }
+
+        if (!response.ok) {
+          throw new Error(payload.error || 'Unable to check Ethereum mainnet address right now.')
+        }
+
+        if (active) {
+          const resolvedAddress = payload.address ?? watchedAddress
+          const bal = payload.balanceEth ?? '0'
+          setData({
+            address: resolvedAddress,
+            balanceWei: payload.balanceWei ?? '0',
+            balanceEth: bal,
+            transactions: Array.isArray(payload.transactions) ? payload.transactions : [],
+            withdrawals: Array.isArray(payload.withdrawals) ? payload.withdrawals : [],
+          })
+          setBalancesByAddress((prev) => ({
+            ...prev,
+            [resolvedAddress.toLowerCase()]: bal,
+          }))
+          setUpdatedAt(new Date())
+        }
+      } catch (loadError) {
+        if (active && !controller?.signal.aborted) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : 'An unexpected error occurred while checking address activity.',
+          )
+        }
+      } finally {
+        controller = null
+        if (active) setIsRefreshing(false)
+      }
+    }
+
+    void loadAddress()
+    const interval = window.setInterval(() => void loadAddress(), 15_000)
+
+    return () => {
+      active = false
+      window.clearInterval(interval)
+      controller?.abort()
+    }
+  }, [watchedAddress, refreshKey])
+
+  const clientSummaries = useMemo<ClientSummary[]>(() => {
+    if (!data) return []
+    const map = new Map<
+      string,
+      { clientAddress: string; count: number; totalWei: bigint; lastTimestamp: string | null }
+    >()
+
+    for (const tx of data.transactions) {
+      if (tx.direction !== 'in') continue
+      const key = tx.from.toLowerCase()
+      const wei = tx.valueWei && /^\d+$/.test(tx.valueWei) ? BigInt(tx.valueWei) : BigInt(0)
+      const existing = map.get(key)
+      if (!existing) {
+        map.set(key, {
+          clientAddress: tx.from,
+          count: 1,
+          totalWei: wei,
+          lastTimestamp: tx.timestamp,
+        })
+      } else {
+        existing.count += 1
+        existing.totalWei += wei
+        if (
+          tx.timestamp &&
+          (!existing.lastTimestamp ||
+            Date.parse(tx.timestamp) > Date.parse(existing.lastTimestamp))
+        ) {
+          existing.lastTimestamp = tx.timestamp
+        }
+      }
+    }
+
+    return Array.from(map.values())
+      .sort((a, b) => (b.totalWei > a.totalWei ? 1 : b.totalWei < a.totalWei ? -1 : 0))
+      .map((entry) => ({
+        clientAddress: entry.clientAddress,
+        count: entry.count,
+        totalEth: formatWeiBigIntToEth(entry.totalWei),
+        lastTimestamp: entry.lastTimestamp,
+      }))
+  }, [data])
+
+  const handleCopyAddress = async () => {
+    try {
+      await navigator.clipboard.writeText(watchedAddress)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setCopied(false)
+    }
+  }
+
+  const handleAddWatchedAddress = (event: React.FormEvent) => {
+    event.preventDefault()
+    setError(null)
+    const trimmed = draftAddress.trim()
+    if (!isValidEthAddress(trimmed)) {
+      setError('Enter a valid 42-character 0x Ethereum address to add to your console.')
+      return
+    }
+    const label = draftLabel.trim() || `Client / Wallet ${savedList.length}`
+    const exists = savedList.some((item) => item.address.toLowerCase() === trimmed.toLowerCase())
+    if (!exists) {
+      persistSavedList([...savedList, { address: trimmed, label }])
+    }
+    setWatchedAddress(trimmed)
+    setDraftAddress('')
+    setDraftLabel('')
+  }
+
+  const handleRemoveWatchedAddress = (target: string) => {
+    if (target.toLowerCase() === address.toLowerCase()) return
+    const next = savedList.filter((item) => item.address.toLowerCase() !== target.toLowerCase())
+    persistSavedList(next)
+    if (watchedAddress.toLowerCase() === target.toLowerCase()) {
+      setWatchedAddress(address)
+    }
+  }
+
+  return (
+    <div>
+      <div style={{ marginBottom: '1rem' }}>
+        <div style={{ fontSize: '0.85rem', fontWeight: 600, color: '#526078', marginBottom: '0.4rem' }}>
+          Tracked Wallets &amp; Client Addresses ({savedList.length})
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+          {savedList.map((item) => {
+            const active = item.address.toLowerCase() === watchedAddress.toLowerCase()
+            const bal = balancesByAddress[item.address.toLowerCase()]
+            const isPrimary = item.address.toLowerCase() === address.toLowerCase()
+            return (
+              <div
+                key={item.address}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  border: `1px solid ${active ? '#172033' : '#d8deea'}`,
+                  borderRadius: '8px',
+                  background: active ? '#172033' : '#f8fafc',
+                  color: active ? '#fff' : '#172033',
+                  padding: '0.35rem 0.6rem',
+                  fontSize: '0.82rem',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setWatchedAddress(item.address)}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    padding: 0,
+                    textAlign: 'left',
+                    fontSize: 'inherit',
+                    touchAction: 'manipulation',
+                  }}
+                >
+                  <strong>{item.label}</strong> ({shortenHash(item.address)})
+                  {bal !== undefined ? ` · ${bal} ETH` : ''}
+                </button>
+                {!isPrimary && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${item.label}`}
+                    onClick={() => handleRemoveWatchedAddress(item.address)}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      color: active ? '#cbd5e1' : '#526078',
+                      cursor: 'pointer',
+                      padding: '0 0.2rem',
+                      fontSize: '0.9rem',
+                      touchAction: 'manipulation',
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+
+        <form
+          onSubmit={handleAddWatchedAddress}
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '0.5rem',
+            alignItems: 'center',
+          }}
+        >
+          <input
+            type="text"
+            placeholder="Client or old wallet label (optional)"
+            value={draftLabel}
+            onChange={(event) => setDraftLabel(event.target.value)}
+            style={{
+              flex: '1 1 160px',
+              padding: '0.45rem 0.65rem',
+              border: '1px solid #d8deea',
+              borderRadius: '6px',
+              fontSize: '0.85rem',
+              touchAction: 'manipulation',
+            }}
+          />
+          <input
+            type="text"
+            placeholder="Add client / old wallet 0x... address"
+            value={draftAddress}
+            onChange={(event) => setDraftAddress(event.target.value)}
+            spellCheck={false}
+            style={{
+              flex: '2 1 260px',
+              padding: '0.45rem 0.65rem',
+              border: '1px solid #9aa8bd',
+              borderRadius: '6px',
+              fontFamily: 'monospace',
+              fontSize: '0.85rem',
+              touchAction: 'manipulation',
+            }}
+          />
+          <button
+            type="submit"
+            style={{
+              padding: '0.45rem 0.85rem',
+              border: '1px solid #172033',
+              borderRadius: '6px',
+              background: '#172033',
+              color: '#fff',
+              cursor: 'pointer',
+              fontSize: '0.85rem',
+              touchAction: 'manipulation',
+            }}
+          >
+            Add &amp; Inspect
+          </button>
+        </form>
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: '0.65rem',
+          marginBottom: '0.85rem',
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => void handleCopyAddress()}
+          style={{
+            padding: '0.45rem 0.75rem',
+            border: '1px solid #9aa8bd',
+            borderRadius: '6px',
+            background: '#fff',
+            color: '#172033',
+            cursor: 'pointer',
+            fontSize: '0.85rem',
+            touchAction: 'manipulation',
+          }}
+        >
+          {copied ? 'Address copied' : 'Copy selected address'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setRefreshKey((k) => k + 1)}
+          disabled={isRefreshing}
+          style={{
+            padding: '0.45rem 0.75rem',
+            border: '1px solid #9aa8bd',
+            borderRadius: '6px',
+            background: '#fff',
+            color: '#172033',
+            cursor: isRefreshing ? 'wait' : 'pointer',
+            fontSize: '0.85rem',
+            touchAction: 'manipulation',
+          }}
+        >
+          {isRefreshing ? 'Checking…' : 'Check deposits now'}
+        </button>
+        <a
+          href={`https://etherscan.io/address/${watchedAddress}`}
+          target="_blank"
+          rel="noreferrer"
+          style={{ fontSize: '0.9rem' }}
+        >
+          Open on Etherscan
+        </a>
+      </div>
+
+      <div
+        style={{
+          padding: '0.85rem 1rem',
+          background: '#f1f5f9',
+          borderRadius: '8px',
+          marginBottom: '0.9rem',
+        }}
+      >
+        <div style={{ fontSize: '0.85rem', color: '#526078', overflowWrap: 'anywhere' }}>
+          Balance for <code>{watchedAddress}</code>
+        </div>
+        <div style={{ fontSize: '1.4rem', fontWeight: 700, color: '#172033' }}>
+          {data ? `${data.balanceEth} ETH` : isRefreshing ? 'Checking…' : 'Unavailable'}
+        </div>
+        <div style={{ fontSize: '0.8rem', color: '#526078' }}>
+          {updatedAt
+            ? `Last checked ${updatedAt.toLocaleTimeString()} · auto-refreshes every 15 seconds`
+            : 'Waiting for Ethereum mainnet data'}
+        </div>
+      </div>
+
+      {error && (
+        <p
+          role="alert"
+          style={{
+            padding: '0.75rem',
+            color: '#8a1c1c',
+            background: '#fff0f0',
+            borderRadius: '6px',
+            fontSize: '0.9rem',
+          }}
+        >
+          {error}
+        </p>
+      )}
+
+      {data && (
+        <div style={{ marginBottom: '1rem' }}>
+          <strong style={{ display: 'block', marginBottom: '0.4rem', fontSize: '0.95rem' }}>
+            Incoming Clients Summary ({clientSummaries.length})
+          </strong>
+          {clientSummaries.length === 0 ? (
+            <p style={{ margin: 0, color: '#526078', fontSize: '0.9rem' }}>
+              No incoming client transfers detected for this address yet.
+            </p>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table
+                style={{
+                  width: '100%',
+                  borderCollapse: 'collapse',
+                  textAlign: 'left',
+                  fontSize: '0.85rem',
+                }}
+              >
+                <thead>
+                  <tr>
+                    {['Client Address (From)', 'Deposits', 'Total Received', 'Last Seen', 'Action'].map(
+                      (heading) => (
+                        <th
+                          key={heading}
+                          scope="col"
+                          style={{
+                            padding: '0.5rem',
+                            borderBottom: '1px solid #d8deea',
+                            color: '#526078',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {heading}
+                        </th>
+                      ),
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {clientSummaries.map((client) => (
+                    <tr key={client.clientAddress}>
+                      <td style={{ padding: '0.5rem', borderBottom: '1px solid #e8ecf2' }}>
+                        <a
+                          href={`https://etherscan.io/address/${client.clientAddress}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{ fontFamily: 'monospace' }}
+                        >
+                          {shortenHash(client.clientAddress)}
+                        </a>
+                      </td>
+                      <td style={{ padding: '0.5rem', borderBottom: '1px solid #e8ecf2' }}>
+                        {client.count}
+                      </td>
+                      <td
+                        style={{
+                          padding: '0.5rem',
+                          borderBottom: '1px solid #e8ecf2',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {client.totalEth} ETH
+                      </td>
+                      <td
+                        style={{
+                          padding: '0.5rem',
+                          borderBottom: '1px solid #e8ecf2',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {client.lastTimestamp
+                          ? new Date(client.lastTimestamp).toLocaleTimeString()
+                          : 'Unavailable'}
+                      </td>
+                      <td style={{ padding: '0.5rem', borderBottom: '1px solid #e8ecf2' }}>
+                        <button
+                          type="button"
+                          onClick={() => setWatchedAddress(client.clientAddress)}
+                          style={{
+                            padding: '0.25rem 0.55rem',
+                            border: '1px solid #9aa8bd',
+                            borderRadius: '5px',
+                            background: '#fff',
+                            color: '#172033',
+                            cursor: 'pointer',
+                            fontSize: '0.8rem',
+                            touchAction: 'manipulation',
+                          }}
+                        >
+                          Inspect
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {data && data.transactions.length > 0 && (
+        <div style={{ overflowX: 'auto', marginTop: '0.75rem' }}>
+          <strong style={{ display: 'block', marginBottom: '0.4rem', fontSize: '0.95rem' }}>
+            All Recent Transactions ({data.transactions.length})
+          </strong>
+          <table
+            style={{
+              width: '100%',
+              borderCollapse: 'collapse',
+              textAlign: 'left',
+              fontSize: '0.85rem',
+            }}
+          >
+            <thead>
+              <tr>
+                {['Tx Hash', 'From', 'To', 'Dir', 'Amount', 'Status', 'Time'].map((heading) => (
+                  <th
+                    key={heading}
+                    scope="col"
+                    style={{
+                      padding: '0.5rem',
+                      borderBottom: '1px solid #d8deea',
+                      color: '#526078',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {heading}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {data.transactions.map((tx, idx) => (
+                <tr key={`${tx.hash}-${tx.kind ?? 'normal'}-${idx}`}>
+                  <td style={{ padding: '0.5rem', borderBottom: '1px solid #e8ecf2' }}>
+                    <a
+                      href={`https://etherscan.io/tx/${tx.hash}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {shortenHash(tx.hash)}
+                    </a>
+                  </td>
+                  <td
+                    title={tx.from}
+                    style={{
+                      padding: '0.5rem',
+                      borderBottom: '1px solid #e8ecf2',
+                      fontFamily: 'monospace',
+                    }}
+                  >
+                    {shortenHash(tx.from)}
+                  </td>
+                  <td
+                    title={tx.to ?? ''}
+                    style={{
+                      padding: '0.5rem',
+                      borderBottom: '1px solid #e8ecf2',
+                      fontFamily: 'monospace',
+                    }}
+                  >
+                    {tx.to ? shortenHash(tx.to) : 'Contract'}
+                  </td>
+                  <td style={{ padding: '0.5rem', borderBottom: '1px solid #e8ecf2' }}>
+                    {tx.direction.toUpperCase()}
+                  </td>
+                  <td
+                    style={{
+                      padding: '0.5rem',
+                      borderBottom: '1px solid #e8ecf2',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {tx.valueEth} ETH
+                  </td>
+                  <td style={{ padding: '0.5rem', borderBottom: '1px solid #e8ecf2' }}>
+                    {tx.status}
+                  </td>
+                  <td
+                    style={{
+                      padding: '0.5rem',
+                      borderBottom: '1px solid #e8ecf2',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {tx.timestamp ? new Date(tx.timestamp).toLocaleTimeString() : 'Unavailable'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {data && data.withdrawals.length > 0 && (
+        <div style={{ overflowX: 'auto', marginTop: '0.75rem' }}>
+          <strong style={{ display: 'block', marginBottom: '0.4rem', fontSize: '0.95rem' }}>
+            Recent Validator Withdrawals ({data.withdrawals.length})
+          </strong>
+          <table
+            style={{
+              width: '100%',
+              borderCollapse: 'collapse',
+              textAlign: 'left',
+              fontSize: '0.85rem',
+            }}
+          >
+            <thead>
+              <tr>
+                {['Validator', 'Block', 'Amount', 'Time (local)'].map((heading) => (
+                  <th
+                    key={heading}
+                    scope="col"
+                    style={{
+                      padding: '0.5rem',
+                      borderBottom: '1px solid #d8deea',
+                      color: '#526078',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {heading}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {data.withdrawals.map((wd) => (
+                <tr key={wd.index}>
+                  <td style={{ padding: '0.5rem', borderBottom: '1px solid #e8ecf2' }}>
+                    {wd.validatorIndex ?? 'Unavailable'}
+                  </td>
+                  <td style={{ padding: '0.5rem', borderBottom: '1px solid #e8ecf2' }}>
+                    {wd.blockNumber ?? 'Unavailable'}
+                  </td>
+                  <td
+                    style={{
+                      padding: '0.5rem',
+                      borderBottom: '1px solid #e8ecf2',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {wd.amountEth} ETH
+                  </td>
+                  <td
+                    style={{
+                      padding: '0.5rem',
+                      borderBottom: '1px solid #e8ecf2',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {wd.timestamp ? new Date(wd.timestamp).toLocaleTimeString() : 'Unavailable'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
