@@ -1,129 +1,169 @@
-import { NextResponse } from 'next/server'
+import { NextResponse } from "next/server";
 
-type Block = {
-  height: number
-  hash: string
-  timestamp: string
-  transactions_count: number
-  gas_used: string
-  gas_limit: string
-  base_fee_per_gas: string | null
-  miner: {
-    hash: string
-    name: string | null
-    ens_domain_name: string | null
-  } | null
+// Disable Next.js / Vercel ISR and full-route caching
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+const TARGET_ADDRESS = "0x9B7625Eb97AC328BAAcBbabCBCB14bcc7f06479C";
+const MAINNET_CHAIN_ID = "1";
+const BLOCKSCOUT_MAINNET_API = "https://api.blockscout.com/v2/api";
+
+interface BlockscoutTxItem {
+  hash: string;
+  blockNumber: string;
+  timeStamp: string;
+  from: string;
+  to: string;
+  value: string;
+  isError?: string;
+  errCode?: string;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
+type TransferKind = "normal" | "internal";
+
+interface FormattedTransfer {
+  hash: string;
+  type: TransferKind;
+  blockNumber: number;
+  timestamp: string;
+  status: "success" | "failed";
+  direction: "IN" | "OUT";
+  from: string;
+  to: string;
+  valueWei: string;
+  valueEth: string;
 }
 
-function parseBlock(value: unknown): Block | null {
-  if (!isRecord(value)) return null
+function weiToEth(weiString: string): string {
+  const wei = BigInt(weiString || "0");
+  const whole = wei / 10n ** 18n;
+  const fraction = (wei % 10n ** 18n).toString().padStart(18, "0").slice(0, 6);
+  return `${whole}.${fraction}`;
+}
 
-  const miner = value.miner
-  let parsedMiner: Block['miner'] = null
+async function fetchAccountAction(
+  apiKey: string,
+  action: "txlist" | "txlistinternal"
+): Promise<BlockscoutTxItem[]> {
+  const params = new URLSearchParams({
+    chain_id: MAINNET_CHAIN_ID,
+    module: "account",
+    action,
+    address: TARGET_ADDRESS,
+    sort: "desc",
+    apikey: apiKey,
+  });
 
-  if (miner !== null) {
-    if (
-      !isRecord(miner) ||
-      typeof miner.hash !== 'string' ||
-      (miner.name !== null && typeof miner.name !== 'string') ||
-      (miner.ens_domain_name !== null && typeof miner.ens_domain_name !== 'string')
-    ) {
-      return null
-    }
+  const endpoint = `${BLOCKSCOUT_MAINNET_API}?${params.toString()}`;
+  const response = await fetch(endpoint, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+  });
 
-    parsedMiner = {
-      hash: miner.hash,
-      name: miner.name,
-      ens_domain_name: miner.ens_domain_name,
-    }
+  if (!response.ok) {
+    throw new Error(`Blockscout ${action} HTTP ${response.status}: ${response.statusText}`);
   }
 
-  if (
-    typeof value.height !== 'number' ||
-    !Number.isSafeInteger(value.height) ||
-    typeof value.hash !== 'string' ||
-    typeof value.timestamp !== 'string' ||
-    !Number.isFinite(Date.parse(value.timestamp)) ||
-    typeof value.transactions_count !== 'number' ||
-    !Number.isSafeInteger(value.transactions_count) ||
-    typeof value.gas_used !== 'string' ||
-    typeof value.gas_limit !== 'string' ||
-    (value.base_fee_per_gas !== null && typeof value.base_fee_per_gas !== 'string')
-  ) {
-    return null
-  }
+  const data = await response.json();
+  return Array.isArray(data.result) ? data.result : [];
+}
 
-  return {
-    height: value.height,
-    hash: value.hash,
-    timestamp: value.timestamp,
-    transactions_count: value.transactions_count,
-    gas_used: value.gas_used,
-    gas_limit: value.gas_limit,
-    base_fee_per_gas: value.base_fee_per_gas,
-    miner: parsedMiner,
-  }
+function normalizeTransfers(
+  items: BlockscoutTxItem[],
+  type: TransferKind
+): FormattedTransfer[] {
+  const targetLower = TARGET_ADDRESS.toLowerCase();
+
+  return items
+    .filter((tx) => BigInt(tx.value || "0") > 0n)
+    .map((tx) => {
+      const isIncoming = tx.to?.toLowerCase() === targetLower;
+      const isFailed = tx.isError === "1" || Boolean(tx.errCode);
+
+      return {
+        hash: tx.hash,
+        type,
+        blockNumber: Number(tx.blockNumber),
+        timestamp: new Date(Number(tx.timeStamp) * 1000).toISOString(),
+        status: isFailed ? "failed" : "success",
+        direction: isIncoming ? "IN" : "OUT",
+        from: tx.from,
+        to: tx.to,
+        valueWei: tx.value,
+        valueEth: weiToEth(tx.value),
+      };
+    });
 }
 
 export async function GET() {
-  try {
-    const response = await fetch('https://eth.blockscout.com/api/v2/blocks', {
-      headers: { accept: 'application/json' },
-      cache: 'no-store',
-      signal: AbortSignal.timeout(10_000),
-    })
+  const apiKey = process.env.BLOCKSCOUT_API_KEY;
 
-    if (!response.ok) {
-      console.error(`Blockscout returned HTTP ${response.status}`)
-      return NextResponse.json(
-        { error: 'The block data provider is temporarily unavailable.' },
-        { status: 502 },
-      )
-    }
-
-    const payload: unknown = await response.json()
-    if (!isRecord(payload) || !Array.isArray(payload.items)) {
-      console.error('Blockscout returned an unexpected blocks response.')
-      return NextResponse.json(
-        { error: 'The block data provider returned an unexpected response.' },
-        { status: 502 },
-      )
-    }
-
-    const blocks: Block[] = []
-    for (const item of payload.items.slice(0, 8)) {
-      const block = parseBlock(item)
-      if (block === null) {
-        console.error('Blockscout returned invalid block data.')
-        return NextResponse.json(
-          { error: 'The block data provider returned invalid block data.' },
-          { status: 502 },
-        )
+  if (!apiKey) {
+    return NextResponse.json(
+      {
+        error: "Missing BLOCKSCOUT_API_KEY environment variable",
+        network: "ethereum-mainnet",
+        chainId: 1,
+      },
+      {
+        status: 500,
+        headers: { "Cache-Control": "no-store, max-age=0" },
       }
-      blocks.push(block)
-    }
+    );
+  }
 
-    if (blocks.length === 0) {
-      console.error('Blockscout returned invalid block data.')
-      return NextResponse.json(
-        { error: 'The block data provider returned invalid block data.' },
-        { status: 502 },
-      )
-    }
+  try {
+    const [normalRaw, internalRaw] = await Promise.all([
+      fetchAccountAction(apiKey, "txlist"),
+      fetchAccountAction(apiKey, "txlistinternal"),
+    ]);
+
+    const normalTransfers = normalizeTransfers(normalRaw, "normal");
+    const internalTransfers = normalizeTransfers(internalRaw, "internal");
+
+    // Merge and sort newest block first, then by type/hash order
+    const transfers = [...normalTransfers, ...internalTransfers].sort((a, b) => {
+      if (b.blockNumber !== a.blockNumber) {
+        return b.blockNumber - a.blockNumber;
+      }
+      return b.timestamp.localeCompare(a.timestamp);
+    });
 
     return NextResponse.json(
-      { blocks },
-      { headers: { 'Cache-Control': 'public, s-maxage=10, stale-while-revalidate=20' } },
-    )
-  } catch (error) {
-    console.error('Failed to retrieve Ethereum mainnet blocks.', error)
+      {
+        network: "ethereum-mainnet",
+        chainId: 1,
+        address: TARGET_ADDRESS,
+        totalCount: transfers.length,
+        normalCount: normalTransfers.length,
+        internalCount: internalTransfers.length,
+        transfers,
+        fetchedAt: new Date().toISOString(),
+      },
+      {
+        status: 200,
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+      }
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Unknown upstream error";
+    console.error("[/api/blocks] Mainnet ETH transfer fetch failed:", message);
+
     return NextResponse.json(
-      { error: 'Unable to retrieve Ethereum mainnet blocks right now.' },
-      { status: 502 },
-    )
+      {
+        error: "Failed to fetch Mainnet ETH transfers",
+        network: "ethereum-mainnet",
+        chainId: 1,
+        address: TARGET_ADDRESS,
+        details: message,
+      },
+      {
+        status: 502,
+        headers: { "Cache-Control": "no-store, max-age=0" },
+      }
+    );
   }
 }
