@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 type Eip1193Provider = {
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>
@@ -14,6 +14,7 @@ declare global {
 
 type DirectEthTransferProps = {
   defaultRecipient: string
+  onAccountChange: (account: string | null) => void
 }
 
 const WEI_PER_ETH = BigInt('1000000000000000000')
@@ -44,12 +45,16 @@ function formatHexWeiToEth(hexBalance: unknown): string {
   return frac ? `${whole.toString()}.${frac}` : whole.toString()
 }
 
-export default function DirectEthTransfer({ defaultRecipient }: DirectEthTransferProps) {
+export default function DirectEthTransfer({ defaultRecipient, onAccountChange }: DirectEthTransferProps) {
   const [account, setAccount] = useState<string | null>(null)
   const [chainId, setChainId] = useState<string | null>(null)
   const [walletBalanceEth, setWalletBalanceEth] = useState<string | null>(null)
   const [recipient, setRecipient] = useState(defaultRecipient)
   const [amountEth, setAmountEth] = useState('')
+
+  useEffect(() => {
+    setRecipient(defaultRecipient)
+  }, [defaultRecipient])
   const [isBusy, setIsBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<string | null>(null)
@@ -80,13 +85,47 @@ export default function DirectEthTransfer({ defaultRecipient }: DirectEthTransfe
       })) as unknown
 
       if (Array.isArray(accounts) && typeof accounts[0] === 'string') {
-        setAccount(accounts[0])
         await refreshWalletState(accounts[0])
+        setAccount(accounts[0])
+        onAccountChange(accounts[0])
       } else {
         throw new Error('Wallet did not return an account address.')
       }
     } catch (walletError) {
       setError(walletError instanceof Error ? walletError.message : 'Unable to connect wallet.')
+    } finally {
+      setIsBusy(false)
+    }
+  }
+
+  const linkMainnetRpc = async () => {
+    if (!window.ethereum || !account) return
+    setError(null)
+    setIsBusy(true)
+    try {
+      await window.ethereum.request({
+        method: 'wallet_addEthereumChain',
+        params: [
+          {
+            chainId: '0x1',
+            chainName: 'Ethereum Mainnet (PublicNode)',
+            rpcUrls: ['https://ethereum-rpc.publicnode.com'],
+            nativeCurrency: {
+              name: 'Ether',
+              symbol: 'ETH',
+              decimals: 18,
+            },
+            blockExplorerUrls: ['https://etherscan.io'],
+          },
+        ],
+      })
+      await refreshWalletState(account)
+    } catch (rpcError) {
+      setError(
+        rpcError instanceof Error
+          ? rpcError.message
+          : 'Unable to add Ethereum Mainnet RPC in wallet.',
+      )
     } finally {
       setIsBusy(false)
     }
@@ -103,6 +142,14 @@ export default function DirectEthTransfer({ defaultRecipient }: DirectEthTransfe
       })
       await refreshWalletState(account)
     } catch (switchError) {
+      const code =
+        typeof switchError === 'object' && switchError !== null && 'code' in switchError
+          ? (switchError as { code?: unknown }).code
+          : null
+      if (code === 4902) {
+        await linkMainnetRpc()
+        return
+      }
       setError(
         switchError instanceof Error
           ? switchError.message
@@ -142,6 +189,18 @@ export default function DirectEthTransfer({ defaultRecipient }: DirectEthTransfe
 
     setIsBusy(true)
     try {
+      const [currentAccounts, currentChain] = await Promise.all([
+        window.ethereum.request({ method: 'eth_accounts' }),
+        window.ethereum.request({ method: 'eth_chainId' }),
+      ])
+      if (
+        !Array.isArray(currentAccounts) ||
+        typeof currentAccounts[0] !== 'string' ||
+        currentAccounts[0].toLowerCase() !== account.toLowerCase() ||
+        currentChain !== '0x1'
+      ) {
+        throw new Error('Wallet account or network changed. Reconnect on Ethereum Mainnet.')
+      }
       const hash = await window.ethereum.request({
         method: 'eth_sendTransaction',
         params: [
@@ -216,8 +275,23 @@ export default function DirectEthTransfer({ defaultRecipient }: DirectEthTransfe
             </div>
           </div>
 
-          {chainId !== '0x1' && (
-            <div style={{ marginBottom: '0.85rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.85rem' }}>
+            <button
+              type="button"
+              onClick={() => void connectWallet()}
+              disabled={isBusy}
+              style={{
+                padding: '0.45rem 0.75rem',
+                border: '1px solid #9aa8bd',
+                borderRadius: '6px',
+                background: '#fff',
+                color: '#172033',
+                cursor: isBusy ? 'wait' : 'pointer',
+              }}
+            >
+              Reconnect wallet
+            </button>
+            {chainId !== '0x1' && (
               <button
                 type="button"
                 onClick={() => void switchToMainnet()}
@@ -234,8 +308,25 @@ export default function DirectEthTransfer({ defaultRecipient }: DirectEthTransfe
               >
                 Switch wallet to Ethereum Mainnet
               </button>
-            </div>
-          )}
+            )}
+            <button
+              type="button"
+              onClick={() => void linkMainnetRpc()}
+              disabled={isBusy}
+              style={{
+                padding: '0.45rem 0.75rem',
+                border: '1px solid #9aa8bd',
+                borderRadius: '6px',
+                background: '#fff',
+                color: '#172033',
+                cursor: isBusy ? 'wait' : 'pointer',
+                fontSize: '0.84rem',
+                touchAction: 'manipulation',
+              }}
+            >
+              Link Mainnet RPC (PublicNode)
+            </button>
+          </div>
 
           <div style={{ marginBottom: '0.75rem' }}>
             <label

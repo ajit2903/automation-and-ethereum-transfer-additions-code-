@@ -6,27 +6,21 @@ export default function Home() {
   return (
     <main
       style={{
-        maxWidth: '860px',
+        maxWidth: '1400px',
         margin: '0 auto',
-        padding: '2.5rem 1.25rem',
+        padding: '2rem 1.25rem',
         fontFamily: 'system-ui, sans-serif',
         color: '#172033',
         lineHeight: 1.6,
       }}
     >
-      <header style={{ marginBottom: '1.5rem' }}>
+      <header style={{ marginBottom: '1.25rem' }}>
         <p style={{ margin: '0 0 0.35rem', color: '#526078', fontSize: '0.9rem' }}>
           Ethereum mainnet · Lighthouse Operator Console
         </p>
         <h1 style={{ margin: 0, fontSize: '1.85rem', lineHeight: 1.2 }}>
           Validator &amp; Address Operations Console
         </h1>
-        <p style={{ margin: '0.5rem 0 0', color: '#526078' }}>
-          Primary receiving address:{' '}
-          <code style={{ overflowWrap: 'anywhere', color: '#172033', fontWeight: 600 }}>
-            {suppliedWithdrawalAddress}
-          </code>
-        </p>
       </header>
 
       <OperatorConsole defaultAddress={suppliedWithdrawalAddress} />

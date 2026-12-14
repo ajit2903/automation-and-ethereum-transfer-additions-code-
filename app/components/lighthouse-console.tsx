@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 type ValidatorFeeState = {
   pubkey: string
@@ -20,8 +20,13 @@ function shortenPubkey(pubkey: string) {
 export default function LighthouseConsole({ defaultAddress }: { defaultAddress: string }) {
   const [apiUrl, setApiUrl] = useState('http://127.0.0.1:5062')
   const [bearerToken, setBearerToken] = useState('')
+  const [useServerProxy, setUseServerProxy] = useState(false)
   const [targetAddress, setTargetAddress] = useState(defaultAddress)
   const [validators, setValidators] = useState<ValidatorFeeState[]>([])
+
+  useEffect(() => {
+    setTargetAddress(defaultAddress)
+  }, [defaultAddress])
   const [isLoading, setIsLoading] = useState(false)
   const [updatingPubkey, setUpdatingPubkey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -31,6 +36,38 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
   const trimmedToken = bearerToken.trim()
   const cleanTarget = targetAddress.trim()
   const targetValid = isValidEthAddress(cleanTarget)
+
+  const keymanagerFetch = async (
+    path: string,
+    options?: { method?: 'GET' | 'POST'; body?: unknown },
+  ) => {
+    const method = options?.method ?? 'GET'
+    if (useServerProxy) {
+      return fetch('/api/keymanager', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseUrl: normalizedBaseUrl,
+          path,
+          method,
+          token: trimmedToken,
+          body: options?.body,
+        }),
+      })
+    }
+
+    return fetch(`${normalizedBaseUrl}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${trimmedToken}`,
+        Accept: 'application/json',
+        ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(method === 'POST' && options?.body !== undefined
+        ? { body: JSON.stringify(options.body) }
+        : {}),
+    })
+  }
 
   const connectAndLoadValidators = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -44,15 +81,13 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
 
     setIsLoading(true)
     try {
-      const response = await fetch(`${normalizedBaseUrl}/eth/v1/keystores`, {
-        headers: {
-          Authorization: `Bearer ${trimmedToken}`,
-          Accept: 'application/json',
-        },
-      })
+      const response = await keymanagerFetch('/eth/v1/keystores')
 
       if (!response.ok) {
-        throw new Error(`Lighthouse returned HTTP ${response.status} when listing keystores.`)
+        const errBody = (await response.json().catch(() => null)) as { error?: string } | null
+        throw new Error(
+          errBody?.error || `Lighthouse returned HTTP ${response.status} when listing keystores.`,
+        )
       }
 
       const json = (await response.json()) as {
@@ -76,14 +111,8 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
       const loaded = await Promise.all(
         pubkeys.map(async (pubkey): Promise<ValidatorFeeState> => {
           try {
-            const feeRes = await fetch(
-              `${normalizedBaseUrl}/eth/v1/validator/${encodeURIComponent(pubkey)}/feerecipient`,
-              {
-                headers: {
-                  Authorization: `Bearer ${trimmedToken}`,
-                  Accept: 'application/json',
-                },
-              },
+            const feeRes = await keymanagerFetch(
+              `/eth/v1/validator/${encodeURIComponent(pubkey)}/feerecipient`,
             )
             if (!feeRes.ok) {
               return { pubkey, feeRecipient: null, status: `HTTP ${feeRes.status}` }
@@ -128,15 +157,11 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
 
     setUpdatingPubkey(pubkey)
     try {
-      const response = await fetch(
-        `${normalizedBaseUrl}/eth/v1/validator/${encodeURIComponent(pubkey)}/feerecipient`,
+      const response = await keymanagerFetch(
+        `/eth/v1/validator/${encodeURIComponent(pubkey)}/feerecipient`,
         {
           method: 'POST',
-          headers: {
-            Authorization: `Bearer ${trimmedToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ ethaddress: cleanTarget }),
+          body: { ethaddress: cleanTarget },
         },
       )
 
@@ -262,6 +287,26 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
               touchAction: 'manipulation',
             }}
           />
+        </div>
+
+        <div style={{ marginBottom: '0.75rem' }}>
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              fontSize: '0.84rem',
+              color: '#526078',
+              cursor: 'pointer',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={useServerProxy}
+              onChange={(event) => setUseServerProxy(event.target.checked)}
+            />
+            Use server proxy (bypasses browser CORS/HTTPS mixed-content for remote public node URLs)
+          </label>
         </div>
 
         <button

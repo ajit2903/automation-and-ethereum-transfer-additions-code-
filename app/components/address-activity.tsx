@@ -79,11 +79,18 @@ export default function AddressActivity({ address }: { address: string }) {
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
+    setWatchedAddress(address)
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY)
-      if (!raw) return
+      if (!raw) {
+        setSavedList([{ address, label: 'Primary Live Address' }])
+        return
+      }
       const parsed = JSON.parse(raw) as unknown
-      if (!Array.isArray(parsed)) return
+      if (!Array.isArray(parsed)) {
+        setSavedList([{ address, label: 'Primary Live Address' }])
+        return
+      }
       const valid = parsed.filter(
         (item): item is SavedAddress =>
           typeof item === 'object' &&
@@ -97,11 +104,13 @@ export default function AddressActivity({ address }: { address: string }) {
           (item) => item.address.toLowerCase() === address.toLowerCase(),
         )
         setSavedList(
-          hasPrimary ? valid : [{ address, label: 'Primary New Address' }, ...valid],
+          hasPrimary ? valid : [{ address, label: 'Primary Live Address' }, ...valid],
         )
+      } else {
+        setSavedList([{ address, label: 'Primary Live Address' }])
       }
     } catch {
-      // Ignore storage read issues
+      setSavedList([{ address, label: 'Primary Live Address' }])
     }
   }, [address])
 
