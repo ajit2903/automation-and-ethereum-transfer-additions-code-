@@ -36,6 +36,7 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
   const [activeTab, setActiveTab] = useState<TabId>('all')
   const [addressInput, setAddressInput] = useState(defaultAddress)
   const [activeAddress, setActiveAddress] = useState(defaultAddress)
+  const [resetVersion, setResetVersion] = useState(0)
 
   const trimmedInput = addressInput.trim()
   const inputValid = isValidEthAddress(trimmedInput)
@@ -51,6 +52,18 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
   const handleResetDefault = () => {
     setAddressInput(defaultAddress)
     setActiveAddress(defaultAddress)
+  }
+
+  const handleClearOldSavedData = () => {
+    try {
+      window.localStorage.removeItem('eth_console_watched_addresses_v1')
+      window.localStorage.removeItem('eth_console_staked_validators_v1')
+    } catch {
+      // Ignore storage errors
+    }
+    setAddressInput(defaultAddress)
+    setActiveAddress(defaultAddress)
+    setResetVersion((v) => v + 1)
   }
 
   const showMonitor = activeTab === 'all' || activeTab === 'monitor'
@@ -131,6 +144,22 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
               Reset to default
             </button>
           )}
+          <button
+            type="button"
+            onClick={handleClearOldSavedData}
+            style={{
+              padding: '0.5rem 0.85rem',
+              border: '1px solid #d8deea',
+              borderRadius: '8px',
+              background: '#fff',
+              color: '#526078',
+              cursor: 'pointer',
+              fontSize: '0.85rem',
+              touchAction: 'manipulation',
+            }}
+          >
+            Clear Old Saved Data
+          </button>
         </div>
       </div>
 
@@ -186,7 +215,7 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
             <h2 style={{ marginTop: 0, fontSize: '1.2rem' }}>
               Live Address Balance, Transactions &amp; Withdrawals
             </h2>
-            <AddressActivity address={activeAddress} />
+            <AddressActivity key={`monitor-${resetVersion}`} address={activeAddress} />
           </div>
         )}
 
@@ -195,7 +224,7 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
             <h2 style={{ marginTop: 0, fontSize: '1.2rem' }}>
               Full Staked Validators List (Beacon Chain)
             </h2>
-            <StakedValidators liveAddress={activeAddress} />
+            <StakedValidators key={`validators-${resetVersion}`} liveAddress={activeAddress} />
           </div>
         )}
 
@@ -204,12 +233,12 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
             <h2 style={{ marginTop: 0, fontSize: '1.2rem' }}>
               Lighthouse Validator Keymanager Console
             </h2>
-            <LighthouseConsole defaultAddress={activeAddress} />
+            <LighthouseConsole key={`lighthouse-${resetVersion}`} defaultAddress={activeAddress} />
             <hr style={{ margin: '1.5rem 0', border: 'none', borderTop: '1px solid #d8deea' }} />
             <h3 style={{ marginTop: 0, fontSize: '1.05rem' }}>
               CLI Startup Flags &amp; Command Generator
             </h3>
-            <LighthouseConfigGuide defaultAddress={activeAddress} />
+            <LighthouseConfigGuide key={`guide-${resetVersion}`} defaultAddress={activeAddress} />
           </div>
         )}
 
@@ -218,7 +247,7 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
             <h2 style={{ marginTop: 0, fontSize: '1.2rem' }}>
               Connected Wallet Transfer (Old Wallet → New Address)
             </h2>
-            <DirectEthTransfer defaultRecipient={activeAddress} />
+            <DirectEthTransfer key={`wallet-${resetVersion}`} defaultRecipient={activeAddress} />
           </div>
         )}
 
