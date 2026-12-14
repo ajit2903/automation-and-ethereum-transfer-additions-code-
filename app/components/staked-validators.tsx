@@ -14,10 +14,74 @@ type StakedValidator = {
 }
 
 const STORAGE_KEY = 'eth_console_staked_validators_v1'
+const BATCH_SIZE = 50
 
 function shortenHex(value: string) {
   if (value.length <= 18) return value
   return `${value.slice(0, 10)}…${value.slice(-6)}`
+}
+
+function extractValidatorIds(rawInput: string): string[] {
+  const trimmed = rawInput.trim()
+  if (!trimmed) return []
+
+  const results: string[] = []
+  const seen = new Set<string>()
+
+  const addId = (candidate: string) => {
+    const clean = candidate.trim()
+    if (!clean) return
+    let normalized: string | null = null
+    if (/^\d+$/.test(clean)) {
+      normalized = clean
+    } else if (/^0x[a-fA-F0-9]{96}$/.test(clean)) {
+      normalized = clean.toLowerCase()
+    } else if (/^[a-fA-F0-9]{96}$/.test(clean)) {
+      normalized = `0x${clean.toLowerCase()}`
+    }
+    if (normalized && !seen.has(normalized)) {
+      seen.add(normalized)
+      results.push(normalized)
+    }
+  }
+
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      const items = Array.isArray(parsed) ? parsed : [parsed]
+      for (const item of items) {
+        if (typeof item === 'string' || typeof item === 'number') {
+          addId(String(item))
+        } else if (typeof item === 'object' && item !== null) {
+          const obj = item as { pubkey?: unknown; index?: unknown; validator_index?: unknown }
+          if (typeof obj.pubkey === 'string') addId(obj.pubkey)
+          if (typeof obj.index === 'string' || typeof obj.index === 'number') {
+            addId(String(obj.index))
+          }
+          if (typeof obj.validator_index === 'string' || typeof obj.validator_index === 'number') {
+            addId(String(obj.validator_index))
+          }
+        }
+      }
+      if (results.length > 0) return results
+    } catch {
+      // Fall through to regex extraction for partial JSON snippets
+    }
+  }
+
+  const pubkeyMatches = trimmed.match(/(?:0x)?[a-fA-F0-9]{96}/g) ?? []
+  for (const match of pubkeyMatches) {
+    addId(match)
+  }
+
+  const withoutPubkeys = trimmed.replace(/(?:0x)?[a-fA-F0-9]{96}/g, ' ')
+  for (const token of withoutPubkeys.split(/[\s,;:"'{}[\]]+/)) {
+    if (/^\d+$/.test(token)) {
+      addId(token)
+    }
+  }
+
+  return results
 }
 
 export default function StakedValidators({ liveAddress }: { liveAddress: string }) {
@@ -25,6 +89,7 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
   const [savedIds, setSavedIds] = useState<string[]>([])
   const [validators, setValidators] = useState<StakedValidator[]>([])
   const [isLoading, setIsLoading] = useState(false)
+  const [progressText, setProgressText] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const fetchValidators = async (ids: string[]) => {
@@ -34,22 +99,36 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
     }
     setIsLoading(true)
     setError(null)
+    setProgressText(null)
     try {
-      const response = await fetch(`/api/validators?ids=${encodeURIComponent(ids.join(','))}`, {
-        cache: 'no-store',
-      })
-      const payload = (await response.json()) as {
-        validators?: StakedValidator[]
-        error?: string
+      const allLoaded: StakedValidator[] = []
+      for (let i = 0; i < ids.length; i += BATCH_SIZE) {
+        const chunk = ids.slice(i, i + BATCH_SIZE)
+        if (ids.length > BATCH_SIZE) {
+          setProgressText(
+            `Loading validators ${i + 1}–${Math.min(i + BATCH_SIZE, ids.length)} of ${ids.length}…`,
+          )
+        }
+        const response = await fetch(`/api/validators?ids=${encodeURIComponent(chunk.join(','))}`, {
+          cache: 'no-store',
+        })
+        const payload = (await response.json()) as {
+          validators?: StakedValidator[]
+          error?: string
+        }
+        if (!response.ok) {
+          throw new Error(payload.error || `Validator lookup failed (HTTP ${response.status}).`)
+        }
+        if (Array.isArray(payload.validators)) {
+          allLoaded.push(...payload.validators)
+        }
       }
-      if (!response.ok) {
-        throw new Error(payload.error || `Validator lookup failed (HTTP ${response.status}).`)
-      }
-      setValidators(Array.isArray(payload.validators) ? payload.validators : [])
+      setValidators(allLoaded)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load staked validators.')
     } finally {
       setIsLoading(false)
+      setProgressText(null)
     }
   }
 
@@ -71,18 +150,15 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
     }
   }, [])
 
-  const handleLoad = (event: React.FormEvent) => {
-    event.preventDefault()
-    const parsed = Array.from(
-      new Set(
-        inputIds
-          .split(/[\s,]+/)
-          .map((item) => item.trim())
-          .filter(Boolean),
-      ),
-    ).slice(0, 50)
+  const applyAndLoad = (rawText: string) => {
+    const parsed = extractValidatorIds(rawText)
+    if (parsed.length === 0) {
+      setError('No valid validator indices, pubkeys, or deposit_data JSON entries were found.')
+      return
+    }
 
     setSavedIds(parsed)
+    setInputIds(parsed.join('\n'))
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed))
     } catch {
@@ -91,29 +167,67 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
     void fetchValidators(parsed)
   }
 
+  const handleLoad = (event: React.FormEvent) => {
+    event.preventDefault()
+    applyAndLoad(inputIds)
+  }
+
+  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    setError(null)
+    try {
+      const text = await file.text()
+      applyAndLoad(text)
+    } catch {
+      setError('Unable to read the selected file.')
+    } finally {
+      event.target.value = ''
+    }
+  }
+
   const totalStakedEth = validators.reduce((sum, item) => sum + Number(item.balanceEth || 0), 0)
+  const blsCount = validators.filter(
+    (item) => item.withdrawalCredentials?.startsWith('0x00'),
+  ).length
 
   return (
     <div>
       <p style={{ margin: '0 0 0.75rem', color: '#526078', fontSize: '0.9rem' }}>
-        Enter your validator indices or <code>0x...</code> public keys (comma or newline separated)
-        to inspect your live Ethereum Mainnet staked list, balances, and on-chain withdrawal
-        addresses via the public Beacon Chain API.
+        Upload your full <code>deposit_data-*.json</code> file, or paste the full JSON / validator
+        indices / public keys below to load all staked validators at once.
       </p>
+
+      <div style={{ marginBottom: '0.75rem' }}>
+        <label
+          htmlFor="deposit-data-file"
+          style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.3rem' }}
+        >
+          Upload deposit_data-*.json (loads all validators automatically)
+        </label>
+        <input
+          id="deposit-data-file"
+          type="file"
+          accept=".json,application/json,.txt"
+          onChange={(event) => void handleFileUpload(event)}
+          disabled={isLoading}
+          style={{ fontSize: '0.85rem' }}
+        />
+      </div>
 
       <form onSubmit={handleLoad} style={{ marginBottom: '0.85rem' }}>
         <label
           htmlFor="staked-validator-ids"
           style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.3rem' }}
         >
-          Validator Indices or Public Keys (up to 50)
+          Or paste full deposit_data JSON, validator indices, or pubkeys
         </label>
         <textarea
           id="staked-validator-ids"
-          rows={3}
+          rows={4}
           value={inputIds}
           onChange={(event) => setInputIds(event.target.value)}
-          placeholder="Example: 123456, 123457 or 0x8f... (one per line or comma-separated)"
+          placeholder='Paste full deposit_data-*.json array, or indices/pubkeys like 8499, 8500 or 0x8000...'
           spellCheck={false}
           style={{
             width: '100%',
@@ -126,7 +240,7 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
             marginBottom: '0.5rem',
           }}
         />
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
           <button
             type="submit"
             disabled={isLoading}
@@ -159,8 +273,11 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
                 touchAction: 'manipulation',
               }}
             >
-              Refresh
+              Refresh ({savedIds.length})
             </button>
+          )}
+          {progressText && (
+            <span style={{ fontSize: '0.82rem', color: '#526078' }}>{progressText}</span>
           )}
         </div>
       </form>
@@ -195,6 +312,14 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
           >
             <strong>Validators found:</strong> {validators.length} ·{' '}
             <strong>Total Beacon Balance:</strong> {totalStakedEth.toFixed(4)} ETH
+            {blsCount > 0 && (
+              <>
+                {' · '}
+                <strong style={{ color: '#8a4b08' }}>
+                  {blsCount} with 0x00 BLS credentials (withdrawal address not set on-chain)
+                </strong>
+              </>
+            )}
           </div>
 
           <div style={{ overflowX: 'auto' }}>
