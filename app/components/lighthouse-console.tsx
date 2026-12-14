@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 type ValidatorFeeState = {
   pubkey: string
@@ -22,6 +22,10 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
   const [bearerToken, setBearerToken] = useState('')
   const [targetAddress, setTargetAddress] = useState(defaultAddress)
   const [validators, setValidators] = useState<ValidatorFeeState[]>([])
+
+  useEffect(() => {
+    setTargetAddress(defaultAddress)
+  }, [defaultAddress])
   const [isLoading, setIsLoading] = useState(false)
   const [updatingPubkey, setUpdatingPubkey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)

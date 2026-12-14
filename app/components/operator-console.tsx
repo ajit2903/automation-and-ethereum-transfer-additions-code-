@@ -7,20 +7,130 @@ import DirectEthTransfer from './direct-eth-transfer'
 import LighthouseConfigGuide from './lighthouse-config-guide'
 import LighthouseConsole from './lighthouse-console'
 
-type TabId = 'monitor' | 'lighthouse' | 'wallet' | 'blocks'
+type TabId = 'all' | 'monitor' | 'lighthouse' | 'wallet' | 'blocks'
 
 const TABS: Array<{ id: TabId; label: string }> = [
+  { id: 'all', label: 'Full Panel' },
   { id: 'monitor', label: 'Address & Deposits' },
   { id: 'lighthouse', label: 'Lighthouse Console' },
   { id: 'wallet', label: 'Wallet Transfer' },
   { id: 'blocks', label: 'Mainnet Blocks' },
 ]
 
+function isValidEthAddress(value: string) {
+  return /^0x[a-fA-F0-9]{40}$/.test(value.trim())
+}
+
+const panelCardStyle: React.CSSProperties = {
+  padding: '1.25rem',
+  border: '1px solid #d8deea',
+  borderRadius: '12px',
+  background: '#fff',
+  minWidth: 0,
+  contain: 'layout',
+}
+
 export default function OperatorConsole({ defaultAddress }: { defaultAddress: string }) {
-  const [activeTab, setActiveTab] = useState<TabId>('monitor')
+  const [activeTab, setActiveTab] = useState<TabId>('all')
+  const [addressInput, setAddressInput] = useState(defaultAddress)
+  const [activeAddress, setActiveAddress] = useState(defaultAddress)
+
+  const trimmedInput = addressInput.trim()
+  const inputValid = isValidEthAddress(trimmedInput)
+
+  const handleAddressChange = (value: string) => {
+    setAddressInput(value)
+    const clean = value.trim()
+    if (isValidEthAddress(clean)) {
+      setActiveAddress(clean)
+    }
+  }
+
+  const handleResetDefault = () => {
+    setAddressInput(defaultAddress)
+    setActiveAddress(defaultAddress)
+  }
+
+  const showMonitor = activeTab === 'all' || activeTab === 'monitor'
+  const showLighthouse = activeTab === 'all' || activeTab === 'lighthouse'
+  const showWallet = activeTab === 'all' || activeTab === 'wallet'
+  const showBlocks = activeTab === 'all' || activeTab === 'blocks'
 
   return (
     <section aria-label="Ethereum Validator Operator Console">
+      <div
+        style={{
+          padding: '1rem 1.25rem',
+          border: '1px solid #d8deea',
+          borderRadius: '12px',
+          background: '#f8fafc',
+          marginBottom: '1rem',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.5rem',
+            marginBottom: '0.4rem',
+          }}
+        >
+          <label
+            htmlFor="live-global-address"
+            style={{ fontSize: '0.9rem', fontWeight: 600, color: '#172033' }}
+          >
+            Live Receiving / Monitored Address
+          </label>
+          <span style={{ fontSize: '0.8rem', color: inputValid ? '#14532d' : '#8a1c1c' }}>
+            {inputValid
+              ? `Synced across all panels (${activeAddress})`
+              : 'Enter a valid 42-character 0x address to update panels'}
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <input
+            id="live-global-address"
+            type="text"
+            value={addressInput}
+            onChange={(event) => handleAddressChange(event.target.value)}
+            spellCheck={false}
+            placeholder="0x..."
+            style={{
+              flex: '1 1 360px',
+              minWidth: 0,
+              padding: '0.5rem 0.75rem',
+              border: `1px solid ${inputValid ? '#9aa8bd' : '#c53030'}`,
+              borderRadius: '8px',
+              fontFamily: 'monospace',
+              fontSize: '0.9rem',
+              background: '#fff',
+              color: '#172033',
+            }}
+          />
+          {activeAddress.toLowerCase() !== defaultAddress.toLowerCase() && (
+            <button
+              type="button"
+              onClick={handleResetDefault}
+              style={{
+                padding: '0.5rem 0.85rem',
+                border: '1px solid #9aa8bd',
+                borderRadius: '8px',
+                background: '#fff',
+                color: '#172033',
+                cursor: 'pointer',
+                fontSize: '0.85rem',
+                touchAction: 'manipulation',
+              }}
+            >
+              Reset to default
+            </button>
+          )}
+        </div>
+      </div>
+
       <div
         role="tablist"
         aria-label="Console tools"
@@ -61,48 +171,47 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
       <div
         role="tabpanel"
         style={{
-          padding: '1.25rem',
-          border: '1px solid #d8deea',
-          borderRadius: '12px',
-          background: '#fff',
-          minHeight: '420px',
-          contain: 'layout',
+          display: 'grid',
+          gridTemplateColumns:
+            activeTab === 'all' ? 'repeat(auto-fit, minmax(min(100%, 560px), 1fr))' : '1fr',
+          gap: '1rem',
+          alignItems: 'start',
         }}
       >
-        {activeTab === 'monitor' && (
-          <div>
+        {showMonitor && (
+          <div style={panelCardStyle}>
             <h2 style={{ marginTop: 0, fontSize: '1.2rem' }}>
               Live Address Balance, Transactions &amp; Withdrawals
             </h2>
-            <AddressActivity address={defaultAddress} />
+            <AddressActivity address={activeAddress} />
           </div>
         )}
 
-        {activeTab === 'lighthouse' && (
-          <div>
+        {showLighthouse && (
+          <div style={panelCardStyle}>
             <h2 style={{ marginTop: 0, fontSize: '1.2rem' }}>
               Lighthouse Validator Keymanager Console
             </h2>
-            <LighthouseConsole defaultAddress={defaultAddress} />
+            <LighthouseConsole defaultAddress={activeAddress} />
             <hr style={{ margin: '1.5rem 0', border: 'none', borderTop: '1px solid #d8deea' }} />
             <h3 style={{ marginTop: 0, fontSize: '1.05rem' }}>
               CLI Startup Flags &amp; Command Generator
             </h3>
-            <LighthouseConfigGuide defaultAddress={defaultAddress} />
+            <LighthouseConfigGuide defaultAddress={activeAddress} />
           </div>
         )}
 
-        {activeTab === 'wallet' && (
-          <div>
+        {showWallet && (
+          <div style={panelCardStyle}>
             <h2 style={{ marginTop: 0, fontSize: '1.2rem' }}>
               Connected Wallet Transfer (Old Wallet → New Address)
             </h2>
-            <DirectEthTransfer defaultRecipient={defaultAddress} />
+            <DirectEthTransfer defaultRecipient={activeAddress} />
           </div>
         )}
 
-        {activeTab === 'blocks' && (
-          <div>
+        {showBlocks && (
+          <div style={panelCardStyle}>
             <h2 style={{ marginTop: 0, fontSize: '1.2rem' }}>Latest Ethereum Mainnet Blocks</h2>
             <BlockFeed />
             <a href="https://etherscan.io/blocks" target="_blank" rel="noreferrer">
