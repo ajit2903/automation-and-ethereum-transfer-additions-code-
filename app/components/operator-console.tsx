@@ -6,12 +6,14 @@ import BlockFeed from './block-feed'
 import DirectEthTransfer from './direct-eth-transfer'
 import LighthouseConfigGuide from './lighthouse-config-guide'
 import LighthouseConsole from './lighthouse-console'
+import StakedValidators from './staked-validators'
 
-type TabId = 'all' | 'monitor' | 'lighthouse' | 'wallet' | 'blocks'
+type TabId = 'all' | 'monitor' | 'validators' | 'lighthouse' | 'wallet' | 'blocks'
 
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'all', label: 'Full Panel' },
   { id: 'monitor', label: 'Address & Deposits' },
+  { id: 'validators', label: 'Staked Validators' },
   { id: 'lighthouse', label: 'Lighthouse Console' },
   { id: 'wallet', label: 'Wallet Transfer' },
   { id: 'blocks', label: 'Mainnet Blocks' },
@@ -52,6 +54,7 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
   }
 
   const showMonitor = activeTab === 'all' || activeTab === 'monitor'
+  const showValidators = activeTab === 'all' || activeTab === 'validators'
   const showLighthouse = activeTab === 'all' || activeTab === 'lighthouse'
   const showWallet = activeTab === 'all' || activeTab === 'wallet'
   const showBlocks = activeTab === 'all' || activeTab === 'blocks'
@@ -184,6 +187,15 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
               Live Address Balance, Transactions &amp; Withdrawals
             </h2>
             <AddressActivity address={activeAddress} />
+          </div>
+        )}
+
+        {showValidators && (
+          <div style={panelCardStyle}>
+            <h2 style={{ marginTop: 0, fontSize: '1.2rem' }}>
+              Full Staked Validators List (Beacon Chain)
+            </h2>
+            <StakedValidators liveAddress={activeAddress} />
           </div>
         )}
 
