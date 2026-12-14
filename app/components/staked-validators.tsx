@@ -93,6 +93,8 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
   const [filterMode, setFilterMode] = useState<FilterMode>('all')
   const [mnemonicStartIndex, setMnemonicStartIndex] = useState('0')
   const [copiedCmd, setCopiedCmd] = useState(false)
+  const [showFullDetails, setShowFullDetails] = useState(true)
+  const [copiedDetails, setCopiedDetails] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [progressText, setProgressText] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -235,6 +237,31 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
       window.setTimeout(() => setCopiedCmd(false), 2000)
     } catch {
       setCopiedCmd(false)
+    }
+  }
+
+  const handleCopyFullDetails = async () => {
+    if (filteredValidators.length === 0) return
+    const header =
+      'index,status,balance_eth,effective_balance_eth,slashed,pubkey,withdrawal_address,withdrawal_credentials'
+    const rows = filteredValidators.map((v) =>
+      [
+        v.index,
+        v.status,
+        v.balanceEth,
+        v.effectiveBalanceEth,
+        v.slashed ? 'true' : 'false',
+        v.pubkey,
+        v.withdrawalAddress ?? '',
+        v.withdrawalCredentials ?? '',
+      ].join(','),
+    )
+    try {
+      await navigator.clipboard.writeText([header, ...rows].join('\n'))
+      setCopiedDetails(true)
+      window.setTimeout(() => setCopiedDetails(false), 2000)
+    } catch {
+      setCopiedDetails(false)
     }
   }
 
@@ -407,6 +434,38 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
                 </button>
               )
             })}
+            <button
+              type="button"
+              onClick={() => setShowFullDetails((v) => !v)}
+              style={{
+                padding: '0.35rem 0.65rem',
+                border: '1px solid #9aa8bd',
+                borderRadius: '6px',
+                background: showFullDetails ? '#eef2ff' : '#fff',
+                color: '#172033',
+                fontSize: '0.8rem',
+                cursor: 'pointer',
+                touchAction: 'manipulation',
+              }}
+            >
+              {showFullDetails ? 'Hide Full Hex' : 'Show Full Hex'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCopyFullDetails()}
+              style={{
+                padding: '0.35rem 0.65rem',
+                border: '1px solid #9aa8bd',
+                borderRadius: '6px',
+                background: '#fff',
+                color: '#172033',
+                fontSize: '0.8rem',
+                cursor: 'pointer',
+                touchAction: 'manipulation',
+              }}
+            >
+              {copiedDetails ? 'Copied CSV' : 'Copy Full Details (CSV)'}
+            </button>
           </div>
 
           {batchBlsCommand && (
@@ -498,8 +557,8 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
                     'Index',
                     'Pubkey',
                     'Status',
-                    'Balance',
-                    'On-chain Withdrawal Address',
+                    'Balance / Effective',
+                    'On-chain Withdrawal Address & Credentials',
                     'Security Status',
                   ].map((heading) => (
                     <th
@@ -541,9 +600,11 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
                           padding: '0.45rem',
                           borderBottom: '1px solid #e8ecf2',
                           fontFamily: 'monospace',
+                          overflowWrap: 'anywhere',
+                          minWidth: showFullDetails ? '18rem' : 'auto',
                         }}
                       >
-                        {shortenHex(validator.pubkey)}
+                        {showFullDetails ? validator.pubkey : shortenHex(validator.pubkey)}
                       </td>
                       <td style={{ padding: '0.45rem', borderBottom: '1px solid #e8ecf2' }}>
                         {validator.status}
@@ -556,7 +617,10 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {validator.balanceEth} ETH
+                        <strong>{validator.balanceEth} ETH</strong>
+                        <div style={{ fontSize: '0.75rem', color: '#526078' }}>
+                          Eff: {validator.effectiveBalanceEth} ETH
+                        </div>
                       </td>
                       <td
                         title={validator.withdrawalCredentials ?? ''}
@@ -564,13 +628,30 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
                           padding: '0.45rem',
                           borderBottom: '1px solid #e8ecf2',
                           fontFamily: 'monospace',
+                          overflowWrap: 'anywhere',
+                          minWidth: showFullDetails ? '18rem' : 'auto',
                         }}
                       >
-                        {validator.withdrawalAddress
-                          ? shortenHex(validator.withdrawalAddress)
-                          : validator.withdrawalCredentials
-                            ? '0x00 (BLS — unlocked)'
-                            : 'Unavailable'}
+                        {validator.withdrawalAddress ? (
+                          <a
+                            href={`https://etherscan.io/address/${validator.withdrawalAddress}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {showFullDetails
+                              ? validator.withdrawalAddress
+                              : shortenHex(validator.withdrawalAddress)}
+                          </a>
+                        ) : validator.withdrawalCredentials ? (
+                          '0x00 (BLS — unlocked)'
+                        ) : (
+                          'Unavailable'
+                        )}
+                        {showFullDetails && validator.withdrawalCredentials && (
+                          <div style={{ fontSize: '0.72rem', color: '#526078', marginTop: '0.15rem' }}>
+                            Creds: {validator.withdrawalCredentials}
+                          </div>
+                        )}
                       </td>
                       <td
                         style={{
