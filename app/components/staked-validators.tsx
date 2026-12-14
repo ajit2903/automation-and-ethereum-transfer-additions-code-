@@ -13,6 +13,8 @@ type StakedValidator = {
   withdrawalAddress: string | null
 }
 
+type FilterMode = 'all' | 'unlocked' | 'matched' | 'other'
+
 const STORAGE_KEY = 'eth_console_staked_validators_v1'
 const BATCH_SIZE = 50
 
@@ -88,6 +90,8 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
   const [inputIds, setInputIds] = useState('')
   const [savedIds, setSavedIds] = useState<string[]>([])
   const [validators, setValidators] = useState<StakedValidator[]>([])
+  const [filterMode, setFilterMode] = useState<FilterMode>('all')
+  const [copiedCmd, setCopiedCmd] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [progressText, setProgressText] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -187,9 +191,47 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
   }
 
   const totalStakedEth = validators.reduce((sum, item) => sum + Number(item.balanceEth || 0), 0)
-  const blsCount = validators.filter(
-    (item) => item.withdrawalCredentials?.startsWith('0x00'),
-  ).length
+  const unlockedValidators = validators.filter((item) =>
+    item.withdrawalCredentials?.startsWith('0x00'),
+  )
+  const matchedValidators = validators.filter(
+    (item) =>
+      item.withdrawalAddress !== null &&
+      item.withdrawalAddress.toLowerCase() === liveAddress.toLowerCase(),
+  )
+  const otherLockedValidators = validators.filter(
+    (item) =>
+      item.withdrawalAddress !== null &&
+      item.withdrawalAddress.toLowerCase() !== liveAddress.toLowerCase(),
+  )
+
+  const filteredValidators =
+    filterMode === 'unlocked'
+      ? unlockedValidators
+      : filterMode === 'matched'
+        ? matchedValidators
+        : filterMode === 'other'
+          ? otherLockedValidators
+          : validators
+
+  const blsCount = unlockedValidators.length
+  const unlockedEth = unlockedValidators.reduce((sum, item) => sum + Number(item.balanceEth || 0), 0)
+
+  const batchBlsCommand =
+    unlockedValidators.length > 0
+      ? `./deposit generate-bls-to-execution-change \\\n  --chain=mainnet \\\n  --validator_start_index=${unlockedValidators[0].index} \\\n  --validator_indices=${unlockedValidators.map((v) => v.index).join(',')} \\\n  --bls_withdrawal_credentials_list=${unlockedValidators.map((v) => v.withdrawalCredentials).join(',')} \\\n  --execution_address=${liveAddress}`
+      : null
+
+  const handleCopyCommand = async () => {
+    if (!batchBlsCommand) return
+    try {
+      await navigator.clipboard.writeText(batchBlsCommand)
+      setCopiedCmd(true)
+      window.setTimeout(() => setCopiedCmd(false), 2000)
+    } catch {
+      setCopiedCmd(false)
+    }
+  }
 
   return (
     <div>
@@ -316,11 +358,106 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
               <>
                 {' · '}
                 <strong style={{ color: '#8a4b08' }}>
-                  {blsCount} with 0x00 BLS credentials (withdrawal address not set on-chain)
+                  {blsCount} unlocked (0x00 BLS · {unlockedEth.toFixed(4)} ETH — needs securing)
                 </strong>
               </>
             )}
           </div>
+
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '0.4rem',
+              marginBottom: '0.75rem',
+            }}
+          >
+            {(
+              [
+                { id: 'all', label: `All (${validators.length})` },
+                { id: 'unlocked', label: `Unlocked 0x00 (${unlockedValidators.length})` },
+                { id: 'matched', label: `Secured to Live Address (${matchedValidators.length})` },
+                { id: 'other', label: `Locked to Other (${otherLockedValidators.length})` },
+              ] as Array<{ id: FilterMode; label: string }>
+            ).map((btn) => {
+              const active = filterMode === btn.id
+              return (
+                <button
+                  key={btn.id}
+                  type="button"
+                  onClick={() => setFilterMode(btn.id)}
+                  style={{
+                    padding: '0.35rem 0.65rem',
+                    border: `1px solid ${active ? '#172033' : '#d8deea'}`,
+                    borderRadius: '6px',
+                    background: active ? '#172033' : '#fff',
+                    color: active ? '#fff' : '#172033',
+                    fontSize: '0.8rem',
+                    fontWeight: active ? 600 : 500,
+                    cursor: 'pointer',
+                    touchAction: 'manipulation',
+                  }}
+                >
+                  {btn.label}
+                </button>
+              )
+            })}
+          </div>
+
+          {batchBlsCommand && (
+            <div
+              style={{
+                marginBottom: '0.85rem',
+                padding: '0.75rem 0.85rem',
+                border: '1px solid #f59e0b',
+                borderRadius: '8px',
+                background: '#fffbeb',
+                fontSize: '0.83rem',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.5rem',
+                  marginBottom: '0.4rem',
+                }}
+              >
+                <strong style={{ color: '#8a4b08' }}>
+                  Secure all {unlockedValidators.length} unlocked (0x00 BLS) validator(s) to{' '}
+                  {shortenHex(liveAddress)}
+                </strong>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyCommand()}
+                  style={{
+                    padding: '0.3rem 0.6rem',
+                    border: '1px solid #8a4b08',
+                    borderRadius: '6px',
+                    background: '#fff',
+                    color: '#8a4b08',
+                    cursor: 'pointer',
+                    fontSize: '0.8rem',
+                  }}
+                >
+                  {copiedCmd ? 'Copied' : 'Copy CLI command'}
+                </button>
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: '0.6rem 0.75rem',
+                  background: '#fff',
+                  borderRadius: '6px',
+                  overflowX: 'auto',
+                  fontSize: '0.8rem',
+                }}
+              >
+                <code>{batchBlsCommand}</code>
+              </pre>
+            </div>
+          )}
 
           <div style={{ overflowX: 'auto' }}>
             <table
@@ -339,7 +476,7 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
                     'Status',
                     'Balance',
                     'On-chain Withdrawal Address',
-                    'Matches Live Address?',
+                    'Security Status',
                   ].map((heading) => (
                     <th
                       key={heading}
@@ -357,7 +494,8 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
                 </tr>
               </thead>
               <tbody>
-                {validators.map((validator) => {
+                {filteredValidators.map((validator) => {
+                  const isUnlocked = Boolean(validator.withdrawalCredentials?.startsWith('0x00'))
                   const matchesLive =
                     validator.withdrawalAddress !== null &&
                     validator.withdrawalAddress.toLowerCase() === liveAddress.toLowerCase()
@@ -407,18 +545,26 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
                         {validator.withdrawalAddress
                           ? shortenHex(validator.withdrawalAddress)
                           : validator.withdrawalCredentials
-                            ? '0x00 (BLS — not set)'
+                            ? '0x00 (BLS — unlocked)'
                             : 'Unavailable'}
                       </td>
                       <td
                         style={{
                           padding: '0.45rem',
                           borderBottom: '1px solid #e8ecf2',
-                          color: matchesLive ? '#14532d' : '#8a1c1c',
+                          color: isUnlocked
+                            ? '#8a4b08'
+                            : matchesLive
+                              ? '#14532d'
+                              : '#8a1c1c',
                           fontWeight: 600,
                         }}
                       >
-                        {matchesLive ? 'Yes' : 'No (locked to other address)'}
+                        {isUnlocked
+                          ? 'Unlocked (0x00 BLS — needs securing)'
+                          : matchesLive
+                            ? 'Secured (Matches Live Address)'
+                            : 'Locked to other address'}
                       </td>
                     </tr>
                   )
