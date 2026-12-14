@@ -91,6 +91,7 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
   const [savedIds, setSavedIds] = useState<string[]>([])
   const [validators, setValidators] = useState<StakedValidator[]>([])
   const [filterMode, setFilterMode] = useState<FilterMode>('all')
+  const [mnemonicStartIndex, setMnemonicStartIndex] = useState('0')
   const [copiedCmd, setCopiedCmd] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [progressText, setProgressText] = useState<string | null>(null)
@@ -217,9 +218,13 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
   const blsCount = unlockedValidators.length
   const unlockedEth = unlockedValidators.reduce((sum, item) => sum + Number(item.balanceEth || 0), 0)
 
+  const cleanMnemonicStart = /^\d+$/.test(mnemonicStartIndex.trim())
+    ? mnemonicStartIndex.trim()
+    : '0'
+
   const batchBlsCommand =
     unlockedValidators.length > 0
-      ? `./deposit generate-bls-to-execution-change \\\n  --chain=mainnet \\\n  --validator_start_index=${unlockedValidators[0].index} \\\n  --validator_indices=${unlockedValidators.map((v) => v.index).join(',')} \\\n  --bls_withdrawal_credentials_list=${unlockedValidators.map((v) => v.withdrawalCredentials).join(',')} \\\n  --execution_address=${liveAddress}`
+      ? `./deposit generate-bls-to-execution-change \\\n  --chain=mainnet \\\n  --validator_start_index=${cleanMnemonicStart} \\\n  --validator_indices=${unlockedValidators.map((v) => v.index).join(',')} \\\n  --bls_withdrawal_credentials_list=${unlockedValidators.map((v) => v.withdrawalCredentials).join(',')} \\\n  --execution_address=${liveAddress}`
       : null
 
   const handleCopyCommand = async () => {
@@ -443,6 +448,25 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
                 >
                   {copiedCmd ? 'Copied' : 'Copy CLI command'}
                 </button>
+              </div>
+              <div style={{ marginBottom: '0.45rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <label htmlFor="mnemonic-start-index" style={{ color: '#526078', fontSize: '0.8rem' }}>
+                  Mnemonic key start index (<code>m/12381/3600/index/0/0</code>):
+                </label>
+                <input
+                  id="mnemonic-start-index"
+                  type="text"
+                  value={mnemonicStartIndex}
+                  onChange={(event) => setMnemonicStartIndex(event.target.value)}
+                  style={{
+                    width: '70px',
+                    padding: '0.2rem 0.45rem',
+                    border: '1px solid #d8deea',
+                    borderRadius: '4px',
+                    fontFamily: 'monospace',
+                    fontSize: '0.8rem',
+                  }}
+                />
               </div>
               <pre
                 style={{
