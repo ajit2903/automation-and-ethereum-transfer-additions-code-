@@ -196,8 +196,8 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
       <p style={{ margin: '0 0 0.75rem', color: '#526078', fontSize: '0.9rem' }}>
         Connect directly from your browser to your Lighthouse Validator Client Keymanager API to
         inspect validator public keys, check current fee recipients, and apply live updates for{' '}
-        <strong>future</strong> proposed blocks. Your bearer token stays in memory only and is
-        never sent to this app&apos;s backend.
+        <strong>future</strong> proposed blocks. Your bearer token stays in browser memory in direct
+        mode. Enabling the server proxy sends it through this app&apos;s backend to your public node.
       </p>
 
       <form onSubmit={(event) => void connectAndLoadValidators(event)}>
