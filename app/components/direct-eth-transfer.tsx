@@ -96,6 +96,39 @@ export default function DirectEthTransfer({ defaultRecipient }: DirectEthTransfe
     }
   }
 
+  const linkMainnetRpc = async () => {
+    if (!window.ethereum || !account) return
+    setError(null)
+    setIsBusy(true)
+    try {
+      await window.ethereum.request({
+        method: 'wallet_addEthereumChain',
+        params: [
+          {
+            chainId: '0x1',
+            chainName: 'Ethereum Mainnet (PublicNode)',
+            rpcUrls: ['https://ethereum-rpc.publicnode.com'],
+            nativeCurrency: {
+              name: 'Ether',
+              symbol: 'ETH',
+              decimals: 18,
+            },
+            blockExplorerUrls: ['https://etherscan.io'],
+          },
+        ],
+      })
+      await refreshWalletState(account)
+    } catch (rpcError) {
+      setError(
+        rpcError instanceof Error
+          ? rpcError.message
+          : 'Unable to add Ethereum Mainnet RPC in wallet.',
+      )
+    } finally {
+      setIsBusy(false)
+    }
+  }
+
   const switchToMainnet = async () => {
     if (!window.ethereum || !account) return
     setError(null)
@@ -107,6 +140,14 @@ export default function DirectEthTransfer({ defaultRecipient }: DirectEthTransfe
       })
       await refreshWalletState(account)
     } catch (switchError) {
+      const code =
+        typeof switchError === 'object' && switchError !== null && 'code' in switchError
+          ? (switchError as { code?: unknown }).code
+          : null
+      if (code === 4902) {
+        await linkMainnetRpc()
+        return
+      }
       setError(
         switchError instanceof Error
           ? switchError.message
@@ -220,8 +261,8 @@ export default function DirectEthTransfer({ defaultRecipient }: DirectEthTransfe
             </div>
           </div>
 
-          {chainId !== '0x1' && (
-            <div style={{ marginBottom: '0.85rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.85rem' }}>
+            {chainId !== '0x1' && (
               <button
                 type="button"
                 onClick={() => void switchToMainnet()}
@@ -238,8 +279,25 @@ export default function DirectEthTransfer({ defaultRecipient }: DirectEthTransfe
               >
                 Switch wallet to Ethereum Mainnet
               </button>
-            </div>
-          )}
+            )}
+            <button
+              type="button"
+              onClick={() => void linkMainnetRpc()}
+              disabled={isBusy}
+              style={{
+                padding: '0.45rem 0.75rem',
+                border: '1px solid #9aa8bd',
+                borderRadius: '6px',
+                background: '#fff',
+                color: '#172033',
+                cursor: isBusy ? 'wait' : 'pointer',
+                fontSize: '0.84rem',
+                touchAction: 'manipulation',
+              }}
+            >
+              Link Mainnet RPC (PublicNode)
+            </button>
+          </div>
 
           <div style={{ marginBottom: '0.75rem' }}>
             <label
