@@ -1,0 +1,19 @@
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "chainstack-api-key",
+      "description": "Chainstack API key",
+      "password": true
+    }
+  ],
+  "servers": {
+    "chainstack": {
+      "type": "http",
+      "url": "https://mcp.chainstack.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${input:chainstack-api-key}"
+      }
+    }
+  }
+}
