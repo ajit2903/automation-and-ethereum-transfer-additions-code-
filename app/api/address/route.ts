@@ -19,7 +19,7 @@ function formatWeiToEth(weiInput: unknown): string {
   const remainder = wei % WEI_PER_ETH
   if (remainder === BigInt(0)) return whole.toString()
 
-  const fracPadded = remainder.toString().padStart(18, '0').slice(0, 6).replace(/0+$/, '')
+  const fracPadded = remainder.toString().padStart(18, '0').replace(/0+$/, '')
   return fracPadded ? `${whole.toString()}.${fracPadded}` : whole.toString()
 }
 
@@ -67,8 +67,9 @@ async function fetchJsonWithTimeout(url: string, timeoutMs: number): Promise<unk
 }
 
 async function fetchRpcBalanceWei(address: string): Promise<string | null> {
+  const rpcUrl = process.env.ETHEREUM_RPC_URL?.trim() || 'https://ethereum-rpc.publicnode.com'
   try {
-    const res = await fetch('https://ethereum-rpc.publicnode.com', {
+    const res = await fetch(rpcUrl, {
       method: 'POST',
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },

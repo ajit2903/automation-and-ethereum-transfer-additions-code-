@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
 type Eip1193Provider = {
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>
@@ -48,12 +48,13 @@ export default function DirectEthTransfer({ defaultRecipient }: DirectEthTransfe
   const [account, setAccount] = useState<string | null>(null)
   const [chainId, setChainId] = useState<string | null>(null)
   const [walletBalanceEth, setWalletBalanceEth] = useState<string | null>(null)
+  const [prevDefaultRecipient, setPrevDefaultRecipient] = useState(defaultRecipient)
   const [recipient, setRecipient] = useState(defaultRecipient)
-  const [amountEth, setAmountEth] = useState('')
-
-  useEffect(() => {
+  if (prevDefaultRecipient !== defaultRecipient) {
+    setPrevDefaultRecipient(defaultRecipient)
     setRecipient(defaultRecipient)
-  }, [defaultRecipient])
+  }
+  const [amountEth, setAmountEth] = useState('')
   const [isBusy, setIsBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<string | null>(null)

@@ -140,20 +140,27 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
   }
 
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY)
-      if (!raw) return
-      const parsed = JSON.parse(raw) as unknown
-      if (Array.isArray(parsed)) {
-        const clean = parsed.filter((item): item is string => typeof item === 'string' && item.length > 0)
-        if (clean.length > 0) {
-          setSavedIds(clean)
-          setInputIds(clean.join('\n'))
-          void fetchValidators(clean)
+    let cancelled = false
+    Promise.resolve().then(() => {
+      if (cancelled) return
+      try {
+        const raw = window.localStorage.getItem(STORAGE_KEY)
+        if (!raw) return
+        const parsed = JSON.parse(raw) as unknown
+        if (Array.isArray(parsed)) {
+          const clean = parsed.filter((item): item is string => typeof item === 'string' && item.length > 0)
+          if (clean.length > 0) {
+            setSavedIds(clean)
+            setInputIds(clean.join('\n'))
+            void fetchValidators(clean)
+          }
         }
+      } catch {
+        // Ignore storage read issues
       }
-    } catch {
-      // Ignore storage read issues
+    })
+    return () => {
+      cancelled = true
     }
   }, [])
 

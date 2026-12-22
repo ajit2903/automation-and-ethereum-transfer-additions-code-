@@ -1,6 +1,6 @@
 'use client'
 
-import { memo, useCallback, useDeferredValue, useEffect, useState } from 'react'
+import { memo, useCallback, useDeferredValue, useState } from 'react'
 
 type LighthouseConfigGuideProps = {
   defaultAddress: string
@@ -70,13 +70,14 @@ const CommandBlock = memo(function CommandBlock({
 })
 
 export default function LighthouseConfigGuide({ defaultAddress }: LighthouseConfigGuideProps) {
+  const [prevDefaultAddress, setPrevDefaultAddress] = useState(defaultAddress)
   const [address, setAddress] = useState(defaultAddress)
+  if (prevDefaultAddress !== defaultAddress) {
+    setPrevDefaultAddress(defaultAddress)
+    setAddress(defaultAddress)
+  }
   const [validatorPubkey, setValidatorPubkey] = useState('')
   const [copiedId, setCopiedId] = useState<string | null>(null)
-
-  useEffect(() => {
-    setAddress(defaultAddress)
-  }, [defaultAddress])
 
   const deferredAddress = useDeferredValue(address)
   const deferredPubkey = useDeferredValue(validatorPubkey)
