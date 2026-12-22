@@ -1,6 +1,7 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { isLocalKeymanagerUrl } from './keymanager-connection.mjs'
 
 type ValidatorFeeState = {
   pubkey: string
@@ -21,6 +22,10 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
   const [apiUrl, setApiUrl] = useState('http://127.0.0.1:5062')
   const [bearerToken, setBearerToken] = useState('')
   const [useServerProxy, setUseServerProxy] = useState(false)
+  const [pageOrigin, setPageOrigin] = useState('')
+  useEffect(() => {
+    setPageOrigin(window.location.origin)
+  }, [])
   const [prevDefaultAddress, setPrevDefaultAddress] = useState(defaultAddress)
   const [targetAddress, setTargetAddress] = useState(defaultAddress)
   if (prevDefaultAddress !== defaultAddress) {
@@ -34,6 +39,8 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
 
   const normalizedBaseUrl = apiUrl.trim().replace(/\/+$/, '')
+  const isLocalNode = isLocalKeymanagerUrl(normalizedBaseUrl)
+  const proxyEnabled = useServerProxy && !isLocalNode
   const trimmedToken = bearerToken.trim()
   const cleanTarget = targetAddress.trim()
   const targetValid = isValidEthAddress(cleanTarget)
@@ -43,7 +50,7 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
     options?: { method?: 'GET' | 'POST'; body?: unknown },
   ) => {
     const method = options?.method ?? 'GET'
-    if (useServerProxy) {
+    if (proxyEnabled) {
       return fetch('/api/keymanager', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -105,7 +112,9 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
 
       if (pubkeys.length === 0) {
         setValidators([])
-        setStatusMessage('Connected to Lighthouse, but no validator keystores were returned.')
+        setStatusMessage(
+          'Connected to Lighthouse, but this client has no validator keystores. On-chain validator lookups and deposit_data files do not import signing keys.',
+        )
         return
       }
 
@@ -136,7 +145,9 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
       const detail =
         connectError instanceof Error ? connectError.message : 'Unable to connect to Lighthouse.'
       setError(
-        `${detail} (If running this page over HTTPS against a local http://127.0.0.1:5062 node, your browser may block mixed content or CORS—enable --http-allow-origin on Lighthouse or run the curl commands below on the server.)`,
+        connectError instanceof TypeError && isLocalNode
+          ? `${detail} Check that Lighthouse is running on the same machine as this browser. Add --http-allow-origin ${window.location.origin} to its existing startup command, and allow local network access if your browser prompts. If browser policy still blocks the request, run this app locally as described below.`
+          : detail,
       )
     } finally {
       setIsLoading(false)
@@ -197,8 +208,9 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
       <p style={{ margin: '0 0 0.75rem', color: '#526078', fontSize: '0.9rem' }}>
         Connect directly from your browser to your Lighthouse Validator Client Keymanager API to
         inspect validator public keys, check current fee recipients, and apply live updates for{' '}
-        <strong>future</strong> proposed blocks. Your bearer token stays in memory only and is
-        never sent to this app&apos;s backend.
+        <strong>future</strong> proposed blocks. Your bearer token is not saved. In direct mode it
+        goes only to your Lighthouse node; enabling the server proxy also sends it through this
+        app&apos;s backend.
       </p>
 
       <form onSubmit={(event) => void connectAndLoadValidators(event)}>
@@ -303,12 +315,40 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
           >
             <input
               type="checkbox"
-              checked={useServerProxy}
+              checked={proxyEnabled}
+              disabled={isLocalNode}
               onChange={(event) => setUseServerProxy(event.target.checked)}
             />
             Use server proxy (bypasses browser CORS/HTTPS mixed-content for remote public node URLs)
           </label>
         </div>
+
+        {isLocalNode && (
+          <div style={{ marginBottom: '0.75rem', color: '#526078', fontSize: '0.85rem' }}>
+            <p>
+              Local node detected: requests go directly from this browser to Lighthouse, never
+              through the Vercel proxy. Use a browser on the machine running Lighthouse (or with
+              access to its private network).
+            </p>
+            <p>
+              Keep your existing validator data directory and beacon node settings. If CORS blocks
+              the connection, restart that same client with these additional flags:
+            </p>
+            <pre style={{ overflowX: 'auto', whiteSpace: 'pre-wrap' }}>
+              <code>
+                --http --http-port 5062 --http-allow-origin {pageOrigin || '<this page origin>'}
+              </code>
+            </pre>
+            <p>
+              Allow local network access if prompted by your browser. If the hosted page is still
+              blocked, run this app on the Lighthouse machine with{' '}
+              <code>npm run dev -- --port 8080</code>, open{' '}
+              <code>http://localhost:8080</code>, and use{' '}
+              <code>--http-allow-origin http://localhost:8080</code>. Do not expose port 5062
+              publicly or run the same validator keys in two clients.
+            </p>
+          </div>
+        )}
 
         <button
           type="submit"
