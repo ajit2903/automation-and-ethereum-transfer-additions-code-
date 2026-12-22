@@ -109,7 +109,12 @@ export default function DirectEthTransfer({ defaultRecipient, onAccountChange }:
           {
             chainId: '0x1',
             chainName: 'Ethereum Mainnet (PublicNode)',
-            rpcUrls: ['https://ethereum-rpc.publicnode.com'],
+            rpcUrls: [
+              'https://ethereum-rpc.publicnode.com',
+              'https://eth.llamarpc.com',
+              'https://rpc.ankr.com/eth',
+              'https://cloudflare-eth.com',
+            ],
             nativeCurrency: {
               name: 'Ether',
               symbol: 'ETH',

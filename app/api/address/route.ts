@@ -4,6 +4,16 @@ import { formatWeiToEth, parseWeiAmount } from '../../eth-amount.mjs'
 export const dynamic = 'force-dynamic'
 
 const DEFAULT_ADDRESS = '0x9B7625Eb97AC328BAAcBbabCBCB14bcc7f06479C'
+const RPC_BALANCE_ENDPOINTS = [
+  'https://ethereum-rpc.publicnode.com',
+  'https://eth.llamarpc.com',
+  'https://rpc.ankr.com/eth',
+  'https://cloudflare-eth.com',
+]
+const ADDRESS_PROVIDER_BASES = [
+  'https://eth.blockscout.com/api/v2',
+  'https://ethereum.blockscout.com/api/v2',
+]
 
 function isValidEthAddress(value: string) {
   return /^0x[a-fA-F0-9]{40}$/.test(value)
@@ -53,28 +63,30 @@ async function fetchJsonWithTimeout(url: string, timeoutMs: number): Promise<unk
 }
 
 async function fetchRpcBalanceWei(address: string): Promise<string | null> {
-  try {
-    const res = await fetch('https://ethereum-rpc.publicnode.com', {
-      method: 'POST',
-      cache: 'no-store',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'eth_getBalance',
-        params: [address, 'latest'],
-      }),
-      signal: AbortSignal.timeout(3000),
-    })
-    if (!res.ok) return null
-    const data = (await res.json()) as { result?: unknown }
-    if (typeof data.result === 'string' && /^0x[0-9a-fA-F]+$/.test(data.result)) {
-      return BigInt(data.result).toString()
+  for (const endpoint of RPC_BALANCE_ENDPOINTS) {
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'eth_getBalance',
+          params: [address, 'latest'],
+        }),
+        signal: AbortSignal.timeout(3000),
+      })
+      if (!res.ok) continue
+      const data = (await res.json()) as { result?: unknown }
+      if (typeof data.result === 'string' && /^0x[0-9a-fA-F]+$/.test(data.result)) {
+        return BigInt(data.result).toString()
+      }
+    } catch {
+      // Try the next public RPC provider.
     }
-    return null
-  } catch {
-    return null
   }
+  return null
 }
 
 export async function GET(request: NextRequest) {
@@ -87,14 +99,33 @@ export async function GET(request: NextRequest) {
   }
 
   const targetAddress = requested || DEFAULT_ADDRESS
-  const base = `https://eth.blockscout.com/api/v2/addresses/${targetAddress}`
+  let addrJson: unknown = null
+  let txJson: unknown = null
+  let internalJson: unknown = null
+  let wdJson: unknown = null
 
-  const [addrJson, txJson, internalJson, wdJson] = await Promise.all([
-    fetchJsonWithTimeout(base, 5500),
-    fetchJsonWithTimeout(`${base}/transactions`, 6500),
-    fetchJsonWithTimeout(`${base}/internal-transactions`, 4000),
-    fetchJsonWithTimeout(`${base}/withdrawals`, 4500),
-  ])
+  for (const baseApi of ADDRESS_PROVIDER_BASES) {
+    const base = `${baseApi}/addresses/${targetAddress}`
+    const [candidateAddr, candidateTx, candidateInternal, candidateWd] = await Promise.all([
+      fetchJsonWithTimeout(base, 5500),
+      fetchJsonWithTimeout(`${base}/transactions`, 6500),
+      fetchJsonWithTimeout(`${base}/internal-transactions`, 4000),
+      fetchJsonWithTimeout(`${base}/withdrawals`, 4500),
+    ])
+
+    const txValid =
+      typeof candidateTx === 'object' &&
+      candidateTx !== null &&
+      Array.isArray((candidateTx as { items?: unknown }).items)
+
+    if (txValid || candidateAddr !== null) {
+      addrJson = candidateAddr
+      txJson = candidateTx
+      internalJson = candidateInternal
+      wdJson = candidateWd
+      if (txValid) break
+    }
+  }
 
   let balanceWei: string | null = null
   if (typeof addrJson === 'object' && addrJson !== null) {

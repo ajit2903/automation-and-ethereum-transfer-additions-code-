@@ -48,6 +48,9 @@ test('reports missing transaction history instead of claiming there are no depos
     if (url === `${addressUrl}/transactions`) {
       return new Response('', { status: 503 })
     }
+    if (typeof url === 'string' && url.includes('ethereum.blockscout.com')) {
+      return new Response('', { status: 503 })
+    }
     return Response.json({ items: [] })
   })
 
@@ -85,4 +88,21 @@ test('falls back to the mainnet RPC when the explorer balance is invalid', async
   const response = await GET(request)
   assert.equal(response.status, 200)
   assert.equal((await response.json()).balanceEth, '0.000000000000000001')
+})
+
+test('tries another RPC when the first balance provider fails', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url === addressUrl) return Response.json({ coin_balance: 'unavailable' })
+    if (url === 'https://ethereum-rpc.publicnode.com') {
+      return new Response('', { status: 503 })
+    }
+    if (url === 'https://eth.llamarpc.com') {
+      return Response.json({ result: '0x2' })
+    }
+    return Response.json({ items: [] })
+  })
+
+  const response = await GET(request)
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).balanceEth, '0.000000000000000002')
 })
