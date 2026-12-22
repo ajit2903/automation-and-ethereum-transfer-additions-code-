@@ -1,26 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { formatWeiToEth, parseWeiAmount } from '../../eth-amount.mjs'
 
 export const dynamic = 'force-dynamic'
 
 const DEFAULT_ADDRESS = '0x9B7625Eb97AC328BAAcBbabCBCB14bcc7f06479C'
-const WEI_PER_ETH = BigInt('1000000000000000000')
+const RPC_BALANCE_ENDPOINTS = [
+  'https://ethereum-rpc.publicnode.com',
+  'https://eth.llamarpc.com',
+  'https://rpc.ankr.com/eth',
+  'https://cloudflare-eth.com',
+]
+const ADDRESS_PROVIDER_BASES = [
+  'https://eth.blockscout.com/api/v2',
+  'https://ethereum.blockscout.com/api/v2',
+]
 
 function isValidEthAddress(value: string) {
   return /^0x[a-fA-F0-9]{40}$/.test(value)
-}
-
-function formatWeiToEth(weiInput: unknown): string {
-  if (typeof weiInput !== 'string' && typeof weiInput !== 'number') return '0'
-  const raw = String(weiInput).trim()
-  if (!/^\d+$/.test(raw)) return '0'
-
-  const wei = BigInt(raw)
-  const whole = wei / WEI_PER_ETH
-  const remainder = wei % WEI_PER_ETH
-  if (remainder === BigInt(0)) return whole.toString()
-
-  const fracPadded = remainder.toString().padStart(18, '0').replace(/0+$/, '')
-  return fracPadded ? `${whole.toString()}.${fracPadded}` : whole.toString()
 }
 
 function extractHash(party: unknown): string | null {
@@ -67,29 +63,35 @@ async function fetchJsonWithTimeout(url: string, timeoutMs: number): Promise<unk
 }
 
 async function fetchRpcBalanceWei(address: string): Promise<string | null> {
-  const rpcUrl = process.env.ETHEREUM_RPC_URL?.trim() || 'https://ethereum-rpc.publicnode.com'
-  try {
-    const res = await fetch(rpcUrl, {
-      method: 'POST',
-      cache: 'no-store',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'eth_getBalance',
-        params: [address, 'latest'],
-      }),
-      signal: AbortSignal.timeout(3000),
-    })
-    if (!res.ok) return null
-    const data = (await res.json()) as { result?: unknown }
-    if (typeof data.result === 'string' && /^0x[0-9a-fA-F]+$/.test(data.result)) {
-      return BigInt(data.result).toString()
+  const configuredRpcUrl = process.env.ETHEREUM_RPC_URL?.trim()
+  const endpoints = configuredRpcUrl
+    ? [configuredRpcUrl, ...RPC_BALANCE_ENDPOINTS.filter((endpoint) => endpoint !== configuredRpcUrl)]
+    : RPC_BALANCE_ENDPOINTS
+
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'eth_getBalance',
+          params: [address, 'latest'],
+        }),
+        signal: AbortSignal.timeout(3000),
+      })
+      if (!res.ok) continue
+      const data = (await res.json()) as { result?: unknown }
+      if (typeof data.result === 'string' && /^0x[0-9a-fA-F]+$/.test(data.result)) {
+        return BigInt(data.result).toString()
+      }
+    } catch {
+      // Try the next public RPC provider.
     }
-    return null
-  } catch {
-    return null
   }
+  return null
 }
 
 export async function GET(request: NextRequest) {
@@ -102,19 +104,40 @@ export async function GET(request: NextRequest) {
   }
 
   const targetAddress = requested || DEFAULT_ADDRESS
-  const base = `https://eth.blockscout.com/api/v2/addresses/${targetAddress}`
+  let addrJson: unknown = null
+  let txJson: unknown = null
+  let internalJson: unknown = null
+  let wdJson: unknown = null
 
-  const [addrJson, txJson, internalJson, wdJson] = await Promise.all([
-    fetchJsonWithTimeout(base, 5500),
-    fetchJsonWithTimeout(`${base}/transactions`, 6500),
-    fetchJsonWithTimeout(`${base}/internal-transactions`, 4000),
-    fetchJsonWithTimeout(`${base}/withdrawals`, 4500),
-  ])
+  for (const baseApi of ADDRESS_PROVIDER_BASES) {
+    const base = `${baseApi}/addresses/${targetAddress}`
+    const [candidateAddr, candidateTx, candidateInternal, candidateWd] = await Promise.all([
+      fetchJsonWithTimeout(base, 5500),
+      fetchJsonWithTimeout(`${base}/transactions`, 6500),
+      fetchJsonWithTimeout(`${base}/internal-transactions`, 4000),
+      fetchJsonWithTimeout(`${base}/withdrawals`, 4500),
+    ])
+
+    const txValid =
+      typeof candidateTx === 'object' &&
+      candidateTx !== null &&
+      Array.isArray((candidateTx as { items?: unknown }).items)
+
+    if (txValid || candidateAddr !== null) {
+      addrJson = candidateAddr
+      txJson = candidateTx
+      internalJson = candidateInternal
+      wdJson = candidateWd
+      if (txValid) break
+    }
+  }
 
   let balanceWei: string | null = null
   if (typeof addrJson === 'object' && addrJson !== null) {
     const rawBal = (addrJson as { coin_balance?: unknown }).coin_balance
-    if (typeof rawBal === 'string' || typeof rawBal === 'number') {
+    if (typeof rawBal === 'string' && /^\d+$/.test(rawBal)) {
+      balanceWei = BigInt(rawBal).toString()
+    } else if (typeof rawBal === 'number' && Number.isSafeInteger(rawBal) && rawBal >= 0) {
       balanceWei = String(rawBal)
     }
   }
@@ -123,9 +146,20 @@ export async function GET(request: NextRequest) {
     balanceWei = await fetchRpcBalanceWei(targetAddress)
   }
 
-  if (balanceWei === null && txJson === null && wdJson === null) {
+  if (balanceWei === null) {
     return NextResponse.json(
-      { error: 'Ethereum mainnet data providers timed out. Please retry in a few seconds.' },
+      { error: 'Unable to retrieve a verified Ethereum balance from the data providers. Please retry.' },
+      { status: 502 },
+    )
+  }
+
+  if (
+    typeof txJson !== 'object' ||
+    txJson === null ||
+    !Array.isArray((txJson as { items?: unknown }).items)
+  ) {
+    return NextResponse.json(
+      { error: 'Unable to retrieve transaction history from the data provider. Please retry.' },
       { status: 502 },
     )
   }
@@ -158,11 +192,9 @@ export async function GET(request: NextRequest) {
             ? 'failed'
             : 'confirmed'
 
-    const rawWei =
-      typeof item.value === 'string' || typeof item.value === 'number'
-        ? String(item.value).trim()
-        : '0'
-    const valueWei = /^\d+$/.test(rawWei) ? rawWei : '0'
+    const parsedWei = parseWeiAmount(item.value)
+    if (parsedWei === null) return null
+    const valueWei = parsedWei.toString()
 
     return {
       hash,
@@ -171,18 +203,13 @@ export async function GET(request: NextRequest) {
       from,
       to,
       valueWei,
-      valueEth: formatWeiToEth(valueWei),
+      valueEth: formatWeiToEth(parsedWei),
       status,
       direction,
     }
   }
 
-  const normalItems: RawTx[] =
-    typeof txJson === 'object' &&
-    txJson !== null &&
-    Array.isArray((txJson as { items?: unknown }).items)
-      ? ((txJson as { items: RawTx[] }).items).slice(0, 25)
-      : []
+  const normalItems: RawTx[] = (txJson as { items: RawTx[] }).items.slice(0, 25)
 
   const internalItems: RawTx[] =
     typeof internalJson === 'object' &&
@@ -209,6 +236,21 @@ export async function GET(request: NextRequest) {
     Array.isArray((wdJson as { items?: unknown }).items)
       ? ((wdJson as { items: RawWithdrawal[] }).items).slice(0, 15)
       : []
+  const dataWarnings: string[] = []
+  if (
+    typeof internalJson !== 'object' ||
+    internalJson === null ||
+    !Array.isArray((internalJson as { items?: unknown }).items)
+  ) {
+    dataWarnings.push('Internal transaction history is unavailable.')
+  }
+  if (
+    typeof wdJson !== 'object' ||
+    wdJson === null ||
+    !Array.isArray((wdJson as { items?: unknown }).items)
+  ) {
+    dataWarnings.push('Validator withdrawal history is unavailable.')
+  }
 
   const withdrawals = wdItems
     .map((item) => {
@@ -225,27 +267,27 @@ export async function GET(request: NextRequest) {
           ? String(item.block_number)
           : null
       const timestamp = typeof item.timestamp === 'string' ? item.timestamp : null
-      if (!index) return null
+      const amountWei = parseWeiAmount(item.amount)
+      if (!index || amountWei === null) return null
 
       return {
         index,
         validatorIndex,
         blockNumber,
         timestamp,
-        amountEth: formatWeiToEth(item.amount),
+        amountEth: formatWeiToEth(amountWei),
       }
     })
     .filter((wd): wd is NonNullable<typeof wd> => wd !== null)
 
-  const finalBalanceWei = balanceWei ?? '0'
-
   return NextResponse.json(
     {
       address: targetAddress,
-      balanceWei: finalBalanceWei,
-      balanceEth: formatWeiToEth(finalBalanceWei),
+      balanceWei,
+      balanceEth: formatWeiToEth(BigInt(balanceWei)),
       transactions,
       withdrawals,
+      dataWarnings,
     },
     { status: 200 },
   )

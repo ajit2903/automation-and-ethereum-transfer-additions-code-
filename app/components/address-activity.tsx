@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import { formatWeiToEth, parseWeiAmount } from '../eth-amount.mjs'
 
 type AddressTx = {
   hash: string
@@ -28,6 +29,7 @@ type AddressPayload = {
   balanceEth: string
   transactions: AddressTx[]
   withdrawals: AddressWithdrawal[]
+  dataWarnings: string[]
 }
 
 type ClientSummary = {
@@ -43,8 +45,6 @@ type SavedAddress = {
 }
 
 const STORAGE_KEY = 'eth_console_watched_addresses_v1'
-const WEI_PER_ETH = BigInt('1000000000000000000')
-
 function isValidEthAddress(value: string) {
   return /^0x[a-fA-F0-9]{40}$/.test(value.trim())
 }
@@ -52,14 +52,6 @@ function isValidEthAddress(value: string) {
 function shortenHash(value: string) {
   if (value.length <= 16) return value
   return `${value.slice(0, 8)}…${value.slice(-6)}`
-}
-
-function formatWeiBigIntToEth(wei: bigint): string {
-  const whole = wei / WEI_PER_ETH
-  const remainder = wei % WEI_PER_ETH
-  if (remainder === BigInt(0)) return whole.toString()
-  const frac = remainder.toString().padStart(18, '0').slice(0, 6).replace(/0+$/, '')
-  return frac ? `${whole.toString()}.${frac}` : whole.toString()
 }
 
 export default function AddressActivity({ address }: { address: string }) {
@@ -138,6 +130,212 @@ export default function AddressActivity({ address }: { address: string }) {
     let active = true
     let controller: AbortController | null = null
 
+    const fetchDirectAddress = async (
+      target: string,
+      signal: AbortSignal,
+    ): Promise<AddressPayload> => {
+      const providers = [
+        'https://eth.blockscout.com/api/v2',
+        'https://ethereum.blockscout.com/api/v2',
+      ]
+
+      for (const provider of providers) {
+        try {
+          const base = `${provider}/addresses/${target}`
+          const [addressResponse, transactionsResponse, withdrawalsResponse] = await Promise.all([
+            fetch(base, { cache: 'no-store', signal }),
+            fetch(`${base}/transactions`, { cache: 'no-store', signal }),
+            fetch(`${base}/withdrawals`, { cache: 'no-store', signal }),
+          ])
+
+          if (!addressResponse.ok || !transactionsResponse.ok) continue
+
+          const addressJson = (await addressResponse.json()) as { coin_balance?: unknown }
+          const transactionsJson = (await transactionsResponse.json()) as { items?: unknown }
+          let withdrawalsJson: { items?: unknown } | null = null
+          if (withdrawalsResponse.ok) {
+            try {
+              withdrawalsJson = (await withdrawalsResponse.json()) as { items?: unknown }
+            } catch {
+              withdrawalsJson = null
+            }
+          }
+
+          const rawBalance = addressJson.coin_balance
+          let balanceWei =
+            typeof rawBalance === 'string' && /^\d+$/.test(rawBalance)
+              ? BigInt(rawBalance)
+              : null
+
+          if (balanceWei === null) {
+            for (const rpc of [
+              'https://eth.llamarpc.com',
+              'https://rpc.ankr.com/eth',
+              'https://cloudflare-eth.com',
+            ]) {
+              try {
+                const rpcResponse = await fetch(rpc, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    jsonrpc: '2.0',
+                    id: 1,
+                    method: 'eth_getBalance',
+                    params: [target, 'latest'],
+                  }),
+                  signal,
+                })
+                if (!rpcResponse.ok) continue
+                const rpcJson = (await rpcResponse.json()) as { result?: unknown }
+                if (
+                  typeof rpcJson.result === 'string' &&
+                  /^0x[0-9a-fA-F]+$/.test(rpcJson.result)
+                ) {
+                  balanceWei = BigInt(rpcJson.result)
+                  break
+                }
+              } catch {
+                // Try the next public RPC provider.
+              }
+            }
+          }
+
+          if (
+            balanceWei === null ||
+            !Array.isArray(transactionsJson.items)
+          ) {
+            continue
+          }
+
+          const lowerTarget = target.toLowerCase()
+          const transactions = (
+            transactionsJson.items
+            .map((item: unknown) => {
+              if (typeof item !== 'object' || item === null) return null
+              const raw = item as {
+                hash?: unknown
+                transaction_hash?: unknown
+                timestamp?: unknown
+                from?: unknown
+                to?: unknown
+                value?: unknown
+                status?: unknown
+                result?: unknown
+                success?: unknown
+              }
+              const hash =
+                typeof raw.hash === 'string'
+                  ? raw.hash
+                  : typeof raw.transaction_hash === 'string'
+                    ? raw.transaction_hash
+                    : null
+              const from =
+                typeof raw.from === 'object' &&
+                raw.from !== null &&
+                typeof (raw.from as { hash?: unknown }).hash === 'string'
+                  ? (raw.from as { hash: string }).hash
+                  : null
+              const to =
+                typeof raw.to === 'object' &&
+                raw.to !== null &&
+                typeof (raw.to as { hash?: unknown }).hash === 'string'
+                  ? (raw.to as { hash: string }).hash
+                  : null
+              const parsedWei = parseWeiAmount(raw.value)
+              if (!hash || !from || parsedWei === null) return null
+
+              const fromMatch = from.toLowerCase() === lowerTarget
+              const toMatch = to?.toLowerCase() === lowerTarget
+              return {
+                hash,
+                timestamp: typeof raw.timestamp === 'string' ? raw.timestamp : null,
+                from,
+                to,
+                valueWei: parsedWei.toString(),
+                valueEth: formatWeiToEth(parsedWei),
+                status:
+                  typeof raw.status === 'string'
+                    ? raw.status
+                    : typeof raw.result === 'string'
+                      ? raw.result
+                      : raw.success === false
+                        ? 'failed'
+                        : 'confirmed',
+                direction:
+                  fromMatch && toMatch
+                    ? ('self' as const)
+                    : toMatch
+                      ? ('in' as const)
+                      : fromMatch
+                        ? ('out' as const)
+                        : ('other' as const),
+              }
+            })
+            .filter((tx) => tx !== null)
+            .sort((a, b) => {
+              const ta = a.timestamp ? Date.parse(a.timestamp) : 0
+              const tb = b.timestamp ? Date.parse(b.timestamp) : 0
+              return tb - ta
+            })
+            .slice(0, 30)
+          ) as AddressTx[]
+
+          const withdrawals = Array.isArray(withdrawalsJson?.items)
+            ? withdrawalsJson.items
+                .map((item: unknown) => {
+                  if (typeof item !== 'object' || item === null) return null
+                  const raw = item as {
+                    index?: unknown
+                    validator_index?: unknown
+                    block_number?: unknown
+                    timestamp?: unknown
+                    amount?: unknown
+                  }
+                  const amountWei = parseWeiAmount(raw.amount)
+                  if (amountWei === null) return null
+                  return {
+                    index:
+                      typeof raw.index === 'number' || typeof raw.index === 'string'
+                        ? String(raw.index)
+                        : '',
+                    validatorIndex:
+                      typeof raw.validator_index === 'number' ||
+                      typeof raw.validator_index === 'string'
+                        ? String(raw.validator_index)
+                        : null,
+                    blockNumber:
+                      typeof raw.block_number === 'number' ||
+                      typeof raw.block_number === 'string'
+                        ? String(raw.block_number)
+                        : null,
+                    timestamp: typeof raw.timestamp === 'string' ? raw.timestamp : null,
+                    amountEth: formatWeiToEth(amountWei),
+                  }
+                })
+                .filter((item): item is AddressWithdrawal => item !== null)
+                .slice(0, 15)
+            : []
+
+          return {
+            address: target,
+            balanceWei: balanceWei.toString(),
+            balanceEth: formatWeiToEth(balanceWei),
+            transactions,
+            withdrawals,
+            dataWarnings: [
+              'Balance and activity were retrieved directly by your browser.',
+            ],
+          }
+        } catch {
+          // Try the next public explorer provider.
+        }
+      }
+
+      throw new Error(
+        'Ethereum providers are currently unreachable. Open the address on Etherscan for direct verification.',
+      )
+    }
+
     const fetchOneAddress = async (target: string, signal: AbortSignal): Promise<AddressPayload> => {
       const response = await fetch(`/api/address?address=${encodeURIComponent(target)}`, {
         cache: 'no-store',
@@ -149,14 +347,34 @@ export default function AddressActivity({ address }: { address: string }) {
       }
       const payload = (await response.json()) as Partial<AddressPayload> & { error?: string }
       if (!response.ok) {
-        throw new Error(payload.error || 'Unable to check Ethereum mainnet address right now.')
+        try {
+          return await fetchDirectAddress(target, signal)
+        } catch (directError) {
+          throw new Error(
+            directError instanceof Error
+              ? directError.message
+              : payload.error || 'Unable to check Ethereum mainnet address right now.',
+          )
+        }
+      }
+      const balanceWei = parseWeiAmount(payload.balanceWei)
+      if (
+        balanceWei === null ||
+        typeof payload.balanceEth !== 'string' ||
+        !Array.isArray(payload.transactions) ||
+        !Array.isArray(payload.withdrawals)
+      ) {
+        throw new Error('Address service returned incomplete balance or activity data.')
       }
       return {
         address: payload.address ?? target,
-        balanceWei: payload.balanceWei ?? '0',
-        balanceEth: payload.balanceEth ?? '0',
-        transactions: Array.isArray(payload.transactions) ? payload.transactions : [],
-        withdrawals: Array.isArray(payload.withdrawals) ? payload.withdrawals : [],
+        balanceWei: balanceWei.toString(),
+        balanceEth: payload.balanceEth,
+        transactions: payload.transactions,
+        withdrawals: payload.withdrawals,
+        dataWarnings: Array.isArray(payload.dataWarnings)
+          ? payload.dataWarnings.filter((warning): warning is string => typeof warning === 'string')
+          : [],
       }
     }
 
@@ -199,6 +417,7 @@ export default function AddressActivity({ address }: { address: string }) {
         }
       } catch (loadError) {
         if (active && !signal.aborted) {
+          setData(null)
           setError(
             loadError instanceof Error
               ? loadError.message
@@ -211,6 +430,8 @@ export default function AddressActivity({ address }: { address: string }) {
       }
     }
 
+    setData(null)
+    setUpdatedAt(null)
     void loadAll()
     const interval = window.setInterval(() => void loadAll(), 15_000)
 
@@ -296,7 +517,7 @@ export default function AddressActivity({ address }: { address: string }) {
       .map((entry) => ({
         clientAddress: entry.clientAddress,
         count: entry.count,
-        totalEth: formatWeiBigIntToEth(entry.totalWei),
+        totalEth: formatWeiToEth(entry.totalWei),
         lastTimestamp: entry.lastTimestamp,
       }))
   }, [activeTransactions])
@@ -637,6 +858,21 @@ export default function AddressActivity({ address }: { address: string }) {
           {error}
         </p>
       )}
+      {data?.dataWarnings.map((warning) => (
+        <p
+          key={warning}
+          role="status"
+          style={{
+            padding: '0.65rem 0.75rem',
+            color: '#8a4b08',
+            background: '#fff8e6',
+            borderRadius: '6px',
+            fontSize: '0.9rem',
+          }}
+        >
+          {warning}
+        </p>
+      ))}
 
       <div style={{ marginBottom: '1rem', minHeight: '3.25rem' }}>
         <div

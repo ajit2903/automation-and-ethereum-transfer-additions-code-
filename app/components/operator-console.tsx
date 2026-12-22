@@ -7,6 +7,7 @@ import DirectEthTransfer from './direct-eth-transfer'
 import LighthouseConfigGuide from './lighthouse-config-guide'
 import LighthouseConsole from './lighthouse-console'
 import StakedValidators from './staked-validators'
+import WalletBalanceAlert from './wallet-balance-alert'
 
 type TabId = 'all' | 'monitor' | 'validators' | 'lighthouse' | 'wallet' | 'blocks'
 
@@ -37,6 +38,7 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
   const [addressInput, setAddressInput] = useState(defaultAddress)
   const [activeAddress, setActiveAddress] = useState(defaultAddress)
   const [resetVersion, setResetVersion] = useState(0)
+  const [connectedAccount, setConnectedAccount] = useState<string | null>(null)
 
   const trimmedInput = addressInput.trim()
   const inputValid = isValidEthAddress(trimmedInput)
@@ -63,6 +65,7 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
     }
     setAddressInput(defaultAddress)
     setActiveAddress(defaultAddress)
+    setConnectedAccount(null)
     setResetVersion((v) => v + 1)
   }
 
@@ -163,6 +166,12 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
         </div>
       </div>
 
+      <WalletBalanceAlert
+        key={connectedAccount ?? 'disconnected'}
+        account={connectedAccount}
+        openWallet={() => setActiveTab('wallet')}
+      />
+
       <div
         role="tablist"
         aria-label="Console tools"
@@ -242,14 +251,16 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
           </div>
         )}
 
-        {showWallet && (
-          <div style={panelCardStyle}>
+        <div style={{ ...panelCardStyle, display: showWallet ? undefined : 'none' }}>
             <h2 style={{ marginTop: 0, fontSize: '1.2rem' }}>
               Connected Wallet Transfer (Old Wallet → New Address)
             </h2>
-            <DirectEthTransfer key={`wallet-${resetVersion}`} defaultRecipient={activeAddress} />
-          </div>
-        )}
+            <DirectEthTransfer
+              key={`wallet-${resetVersion}`}
+              defaultRecipient={activeAddress}
+              onAccountChange={setConnectedAccount}
+            />
+        </div>
 
         {showBlocks && (
           <div style={panelCardStyle}>

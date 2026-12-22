@@ -85,56 +85,49 @@ function normalizeBlock(item: unknown) {
 }
 
 export async function GET() {
-  try {
-    const response = await fetch('https://eth.blockscout.com/api/v2/blocks?type=block', {
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'eth-validator-console/1.0',
-      },
-      signal: AbortSignal.timeout(7500),
-    })
+  const endpoints = [
+    'https://eth.blockscout.com/api/v2/blocks?type=block',
+    'https://ethereum.blockscout.com/api/v2/blocks?type=block',
+  ]
 
-    if (!response.ok) {
-      return NextResponse.json(
-        { error: `Blockscout returned HTTP ${response.status}.` },
-        { status: 502 },
-      )
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetch(endpoint, {
+        cache: 'no-store',
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'eth-validator-console/1.0',
+        },
+        signal: AbortSignal.timeout(7500),
+      })
+
+      if (!response.ok) continue
+
+      const data: unknown = await response.json()
+      const items =
+        typeof data === 'object' &&
+        data !== null &&
+        Array.isArray((data as { items?: unknown }).items)
+          ? (data as { items: unknown[] }).items
+          : null
+
+      if (!items) continue
+
+      const blocks = items
+        .slice(0, 10)
+        .map(normalizeBlock)
+        .filter((block): block is NonNullable<typeof block> => block !== null)
+
+      if (blocks.length > 0) {
+        return NextResponse.json({ blocks }, { status: 200 })
+      }
+    } catch {
+      // Try the next Blockscout-compatible provider.
     }
-
-    const data: unknown = await response.json()
-    const items =
-      typeof data === 'object' &&
-      data !== null &&
-      Array.isArray((data as { items?: unknown }).items)
-        ? (data as { items: unknown[] }).items
-        : null
-
-    if (!items) {
-      return NextResponse.json(
-        { error: 'Unexpected response format from Blockscout.' },
-        { status: 502 },
-      )
-    }
-
-    const blocks = items
-      .slice(0, 10)
-      .map(normalizeBlock)
-      .filter((block): block is NonNullable<typeof block> => block !== null)
-
-    if (blocks.length === 0) {
-      return NextResponse.json(
-        { error: 'No valid mainnet blocks were returned by Blockscout.' },
-        { status: 502 },
-      )
-    }
-
-    return NextResponse.json({ blocks }, { status: 200 })
-  } catch (error) {
-    const message =
-      error instanceof Error
-        ? `Unable to reach Blockscout: ${error.message}`
-        : 'Unable to reach Blockscout.'
-    return NextResponse.json({ error: message }, { status: 502 })
   }
+
+  return NextResponse.json(
+    { error: 'Unable to reach a verified Blockscout provider.' },
+    { status: 502 },
+  )
 }
