@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import { formatWeiToEth, parseWeiAmount } from '../eth-amount.mjs'
 
 type AddressTx = {
   hash: string
@@ -28,6 +29,7 @@ type AddressPayload = {
   balanceEth: string
   transactions: AddressTx[]
   withdrawals: AddressWithdrawal[]
+  dataWarnings: string[]
 }
 
 type ClientSummary = {
@@ -43,8 +45,6 @@ type SavedAddress = {
 }
 
 const STORAGE_KEY = 'eth_console_watched_addresses_v1'
-const WEI_PER_ETH = BigInt('1000000000000000000')
-
 function isValidEthAddress(value: string) {
   return /^0x[a-fA-F0-9]{40}$/.test(value.trim())
 }
@@ -52,14 +52,6 @@ function isValidEthAddress(value: string) {
 function shortenHash(value: string) {
   if (value.length <= 16) return value
   return `${value.slice(0, 8)}…${value.slice(-6)}`
-}
-
-function formatWeiBigIntToEth(wei: bigint): string {
-  const whole = wei / WEI_PER_ETH
-  const remainder = wei % WEI_PER_ETH
-  if (remainder === BigInt(0)) return whole.toString()
-  const frac = remainder.toString().padStart(18, '0').slice(0, 6).replace(/0+$/, '')
-  return frac ? `${whole.toString()}.${frac}` : whole.toString()
 }
 
 export default function AddressActivity({ address }: { address: string }) {
@@ -140,12 +132,24 @@ export default function AddressActivity({ address }: { address: string }) {
       if (!response.ok) {
         throw new Error(payload.error || 'Unable to check Ethereum mainnet address right now.')
       }
+      const balanceWei = parseWeiAmount(payload.balanceWei)
+      if (
+        balanceWei === null ||
+        typeof payload.balanceEth !== 'string' ||
+        !Array.isArray(payload.transactions) ||
+        !Array.isArray(payload.withdrawals)
+      ) {
+        throw new Error('Address service returned incomplete balance or activity data.')
+      }
       return {
         address: payload.address ?? target,
-        balanceWei: payload.balanceWei ?? '0',
-        balanceEth: payload.balanceEth ?? '0',
-        transactions: Array.isArray(payload.transactions) ? payload.transactions : [],
-        withdrawals: Array.isArray(payload.withdrawals) ? payload.withdrawals : [],
+        balanceWei: balanceWei.toString(),
+        balanceEth: payload.balanceEth,
+        transactions: payload.transactions,
+        withdrawals: payload.withdrawals,
+        dataWarnings: Array.isArray(payload.dataWarnings)
+          ? payload.dataWarnings.filter((warning): warning is string => typeof warning === 'string')
+          : [],
       }
     }
 
@@ -188,6 +192,7 @@ export default function AddressActivity({ address }: { address: string }) {
         }
       } catch (loadError) {
         if (active && !signal.aborted) {
+          setData(null)
           setError(
             loadError instanceof Error
               ? loadError.message
@@ -200,6 +205,8 @@ export default function AddressActivity({ address }: { address: string }) {
       }
     }
 
+    setData(null)
+    setUpdatedAt(null)
     void loadAll()
     const interval = window.setInterval(() => void loadAll(), 15_000)
 
@@ -285,7 +292,7 @@ export default function AddressActivity({ address }: { address: string }) {
       .map((entry) => ({
         clientAddress: entry.clientAddress,
         count: entry.count,
-        totalEth: formatWeiBigIntToEth(entry.totalWei),
+        totalEth: formatWeiToEth(entry.totalWei),
         lastTimestamp: entry.lastTimestamp,
       }))
   }, [activeTransactions])
@@ -626,6 +633,21 @@ export default function AddressActivity({ address }: { address: string }) {
           {error}
         </p>
       )}
+      {data?.dataWarnings.map((warning) => (
+        <p
+          key={warning}
+          role="status"
+          style={{
+            padding: '0.65rem 0.75rem',
+            color: '#8a4b08',
+            background: '#fff8e6',
+            borderRadius: '6px',
+            fontSize: '0.9rem',
+          }}
+        >
+          {warning}
+        </p>
+      ))}
 
       <div style={{ marginBottom: '1rem', minHeight: '3.25rem' }}>
         <div

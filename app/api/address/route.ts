@@ -1,26 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { formatWeiToEth, parseWeiAmount } from '../../eth-amount.mjs'
 
 export const dynamic = 'force-dynamic'
 
 const DEFAULT_ADDRESS = '0x9B7625Eb97AC328BAAcBbabCBCB14bcc7f06479C'
-const WEI_PER_ETH = BigInt('1000000000000000000')
 
 function isValidEthAddress(value: string) {
   return /^0x[a-fA-F0-9]{40}$/.test(value)
-}
-
-function formatWeiToEth(weiInput: unknown): string {
-  if (typeof weiInput !== 'string' && typeof weiInput !== 'number') return '0'
-  const raw = String(weiInput).trim()
-  if (!/^\d+$/.test(raw)) return '0'
-
-  const wei = BigInt(raw)
-  const whole = wei / WEI_PER_ETH
-  const remainder = wei % WEI_PER_ETH
-  if (remainder === BigInt(0)) return whole.toString()
-
-  const fracPadded = remainder.toString().padStart(18, '0').slice(0, 6).replace(/0+$/, '')
-  return fracPadded ? `${whole.toString()}.${fracPadded}` : whole.toString()
 }
 
 function extractHash(party: unknown): string | null {
@@ -113,7 +99,9 @@ export async function GET(request: NextRequest) {
   let balanceWei: string | null = null
   if (typeof addrJson === 'object' && addrJson !== null) {
     const rawBal = (addrJson as { coin_balance?: unknown }).coin_balance
-    if (typeof rawBal === 'string' || typeof rawBal === 'number') {
+    if (typeof rawBal === 'string' && /^\d+$/.test(rawBal)) {
+      balanceWei = BigInt(rawBal).toString()
+    } else if (typeof rawBal === 'number' && Number.isSafeInteger(rawBal) && rawBal >= 0) {
       balanceWei = String(rawBal)
     }
   }
@@ -122,9 +110,20 @@ export async function GET(request: NextRequest) {
     balanceWei = await fetchRpcBalanceWei(targetAddress)
   }
 
-  if (balanceWei === null && txJson === null && wdJson === null) {
+  if (balanceWei === null) {
     return NextResponse.json(
-      { error: 'Ethereum mainnet data providers timed out. Please retry in a few seconds.' },
+      { error: 'Unable to retrieve a verified Ethereum balance from the data providers. Please retry.' },
+      { status: 502 },
+    )
+  }
+
+  if (
+    typeof txJson !== 'object' ||
+    txJson === null ||
+    !Array.isArray((txJson as { items?: unknown }).items)
+  ) {
+    return NextResponse.json(
+      { error: 'Unable to retrieve transaction history from the data provider. Please retry.' },
       { status: 502 },
     )
   }
@@ -157,11 +156,9 @@ export async function GET(request: NextRequest) {
             ? 'failed'
             : 'confirmed'
 
-    const rawWei =
-      typeof item.value === 'string' || typeof item.value === 'number'
-        ? String(item.value).trim()
-        : '0'
-    const valueWei = /^\d+$/.test(rawWei) ? rawWei : '0'
+    const parsedWei = parseWeiAmount(item.value)
+    if (parsedWei === null) return null
+    const valueWei = parsedWei.toString()
 
     return {
       hash,
@@ -170,18 +167,13 @@ export async function GET(request: NextRequest) {
       from,
       to,
       valueWei,
-      valueEth: formatWeiToEth(valueWei),
+      valueEth: formatWeiToEth(parsedWei),
       status,
       direction,
     }
   }
 
-  const normalItems: RawTx[] =
-    typeof txJson === 'object' &&
-    txJson !== null &&
-    Array.isArray((txJson as { items?: unknown }).items)
-      ? ((txJson as { items: RawTx[] }).items).slice(0, 25)
-      : []
+  const normalItems: RawTx[] = (txJson as { items: RawTx[] }).items.slice(0, 25)
 
   const internalItems: RawTx[] =
     typeof internalJson === 'object' &&
@@ -208,6 +200,21 @@ export async function GET(request: NextRequest) {
     Array.isArray((wdJson as { items?: unknown }).items)
       ? ((wdJson as { items: RawWithdrawal[] }).items).slice(0, 15)
       : []
+  const dataWarnings: string[] = []
+  if (
+    typeof internalJson !== 'object' ||
+    internalJson === null ||
+    !Array.isArray((internalJson as { items?: unknown }).items)
+  ) {
+    dataWarnings.push('Internal transaction history is unavailable.')
+  }
+  if (
+    typeof wdJson !== 'object' ||
+    wdJson === null ||
+    !Array.isArray((wdJson as { items?: unknown }).items)
+  ) {
+    dataWarnings.push('Validator withdrawal history is unavailable.')
+  }
 
   const withdrawals = wdItems
     .map((item) => {
@@ -224,27 +231,27 @@ export async function GET(request: NextRequest) {
           ? String(item.block_number)
           : null
       const timestamp = typeof item.timestamp === 'string' ? item.timestamp : null
-      if (!index) return null
+      const amountWei = parseWeiAmount(item.amount)
+      if (!index || amountWei === null) return null
 
       return {
         index,
         validatorIndex,
         blockNumber,
         timestamp,
-        amountEth: formatWeiToEth(item.amount),
+        amountEth: formatWeiToEth(amountWei),
       }
     })
     .filter((wd): wd is NonNullable<typeof wd> => wd !== null)
 
-  const finalBalanceWei = balanceWei ?? '0'
-
   return NextResponse.json(
     {
       address: targetAddress,
-      balanceWei: finalBalanceWei,
-      balanceEth: formatWeiToEth(finalBalanceWei),
+      balanceWei,
+      balanceEth: formatWeiToEth(BigInt(balanceWei)),
       transactions,
       withdrawals,
+      dataWarnings,
     },
     { status: 200 },
   )
