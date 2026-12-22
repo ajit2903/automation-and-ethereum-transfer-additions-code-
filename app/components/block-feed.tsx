@@ -249,8 +249,8 @@ export default function BlockFeed() {
         </div>
       )}
       <p style={{ marginBottom: 0, color: '#526078', fontSize: '0.85rem' }}>
-        Read-only mainnet data provided by Blockscout. Block production and validator payouts cannot
-        be controlled from this site.
+        Read-only mainnet data provided by Blockscout or a public Ethereum RPC. Block production and
+        validator payouts cannot be controlled from this site.
       </p>
     </div>
   )

@@ -11,3 +11,5 @@ The site provides Lighthouse guidance, a public block feed, wallet transfers app
 After connecting a wallet, the app checks its mainnet balance while the page is open and alerts on increases. This is best effort: increases offset by outgoing transfers or fees can be missed, and a balance change does not identify a payment or establish finality. It does not automatically transfer funds; check the destination and approve each transfer in your wallet.
 
 The address activity panel preserves wei-level balance precision. If the balance or main transaction-history providers are unavailable, it shows an error rather than displaying a fabricated zero balance or empty transaction list.
+
+The block feed falls back to a public Ethereum mainnet RPC if its Blockscout providers are unavailable. This fallback does not provide address transaction history.
