@@ -84,6 +84,81 @@ function normalizeBlock(item: unknown) {
   }
 }
 
+async function fetchRpcBlocks() {
+  const endpoint = process.env.ETHEREUM_RPC_URL?.trim()
+  if (!endpoint) return null
+  const rpcEndpoint = endpoint
+
+  async function rpc(method: string, params: unknown[]) {
+    const response = await fetch(rpcEndpoint, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      signal: AbortSignal.timeout(7500),
+    })
+    if (!response.ok) throw new Error('RPC request failed')
+    const data: unknown = await response.json()
+    if (typeof data !== 'object' || data === null || !('result' in data)) {
+      throw new Error('Invalid RPC response')
+    }
+    return data.result
+  }
+
+  function hexNumber(value: unknown) {
+    if (typeof value !== 'string' || !/^0x[0-9a-f]+$/i.test(value)) return null
+    const number = Number(BigInt(value))
+    return Number.isSafeInteger(number) ? number : null
+  }
+
+  try {
+    if ((await rpc('eth_chainId', [])) !== '0x1') return null
+    const height = hexNumber(await rpc('eth_blockNumber', []))
+    if (height === null) return null
+    const results = await Promise.all(
+      Array.from({ length: Math.min(height + 1, 10) }, (_, index) =>
+        rpc('eth_getBlockByNumber', [`0x${(height - index).toString(16)}`, false]),
+      ),
+    )
+    const blocks = results.map((result, index) => {
+      if (typeof result !== 'object' || result === null) return null
+      const block = result as Record<string, unknown>
+      const timestamp = hexNumber(block.timestamp)
+      const blockHeight = hexNumber(block.number)
+      if (
+        blockHeight !== height - index ||
+        timestamp === null ||
+        !Number.isFinite(new Date(timestamp * 1000).getTime()) ||
+        typeof block.hash !== 'string' ||
+        !Array.isArray(block.transactions) ||
+        typeof block.gasUsed !== 'string' ||
+        !/^0x[0-9a-f]+$/i.test(block.gasUsed) ||
+        typeof block.gasLimit !== 'string' ||
+        !/^0x[0-9a-f]+$/i.test(block.gasLimit) ||
+        (block.baseFeePerGas != null &&
+          (typeof block.baseFeePerGas !== 'string' || !/^0x[0-9a-f]+$/i.test(block.baseFeePerGas)))
+      ) return null
+      return {
+        height: blockHeight,
+        hash: block.hash,
+        timestamp: new Date(timestamp * 1000).toISOString(),
+        transactions_count: block.transactions.length,
+        gas_used: BigInt(block.gasUsed).toString(),
+        gas_limit: BigInt(block.gasLimit).toString(),
+        base_fee_per_gas: typeof block.baseFeePerGas === 'string'
+          ? BigInt(block.baseFeePerGas).toString()
+          : null,
+        miner: typeof block.miner === 'string'
+          ? { hash: block.miner, name: null, ens_domain_name: null }
+          : null,
+      }
+    })
+    return blocks.every((block) => block !== null) && blocks.length > 0 ? blocks : null
+  } catch {
+    return null
+  }
+}
+
 export async function GET() {
   const endpoints = [
     'https://eth.blockscout.com/api/v2/blocks?type=block',
@@ -126,8 +201,11 @@ export async function GET() {
     }
   }
 
+  const rpcBlocks = await fetchRpcBlocks()
+  if (rpcBlocks) return NextResponse.json({ blocks: rpcBlocks }, { status: 200 })
+
   return NextResponse.json(
-    { error: 'Unable to reach a verified Blockscout provider.' },
+    { error: 'Unable to retrieve blocks from Blockscout or the configured mainnet RPC.' },
     { status: 502 },
   )
 }

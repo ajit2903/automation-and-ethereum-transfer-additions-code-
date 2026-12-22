@@ -11,3 +11,5 @@ The site provides Lighthouse guidance, a public block feed, wallet transfers app
 After connecting a wallet, the app checks its mainnet balance while the page is open and alerts on increases. This is best effort: increases offset by outgoing transfers or fees can be missed, and a balance change does not identify a payment or establish finality. It does not automatically transfer funds; check the destination and approve each transfer in your wallet.
 
 The address activity panel preserves wei-level balance precision. If the balance or main transaction-history providers are unavailable, it shows an error rather than displaying a fabricated zero balance or empty transaction list.
+
+For a local Ethereum mainnet RPC such as Chainstack, set `ETHEREUM_RPC_URL` in the server environment before starting the app. Keep the URL private: it may contain credentials. The app can use it for the balance and, if Blockscout is unavailable, the block feed. Normal transaction history falls back to Routescan; internal transactions and withdrawals may be unavailable.

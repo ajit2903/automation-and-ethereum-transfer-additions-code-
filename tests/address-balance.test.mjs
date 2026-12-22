@@ -106,3 +106,55 @@ test('tries another RPC when the first balance provider fails', async (t) => {
   assert.equal(response.status, 200)
   assert.equal((await response.json()).balanceEth, '0.000000000000000002')
 })
+
+test('uses Routescan transactions when Blockscout is unavailable', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url === 'https://ethereum-rpc.publicnode.com') return Response.json({ result: '0x1' })
+    if (typeof url === 'string' && url.startsWith('https://api.routescan.io/')) {
+      return Response.json({ status: '1', result: [{
+        hash: '0xabc', timeStamp: '1700000000', from: address, to: '', value: '12', isError: '0',
+      }] })
+    }
+    return new Response('', { status: 503 })
+  })
+
+  const response = await GET(request)
+  const data = await response.json()
+  assert.equal(response.status, 200)
+  assert.equal(data.balanceWei, '1')
+  assert.equal(data.transactions[0].valueWei, '12')
+  assert.equal(data.transactions[0].direction, 'out')
+  assert.equal(data.transactions[0].timestamp, '2023-11-14T22:13:20.000Z')
+  assert.ok(data.dataWarnings.includes('Validator withdrawal history is unavailable.'))
+})
+
+test('does not treat a Routescan error as empty history', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url === 'https://ethereum-rpc.publicnode.com') return Response.json({ result: '0x1' })
+    if (typeof url === 'string' && url.startsWith('https://api.routescan.io/')) {
+      return Response.json({ status: '0', message: 'NOTOK', result: 'rate limit' })
+    }
+    return new Response('', { status: 503 })
+  })
+
+  const response = await GET(request)
+  assert.equal(response.status, 502)
+  assert.match((await response.json()).error, /transaction history/)
+})
+
+test('does not use a configured RPC balance from another chain', async (t) => {
+  const previous = process.env.ETHEREUM_RPC_URL
+  process.env.ETHEREUM_RPC_URL = 'https://rpc.example'
+  t.after(() => {
+    if (previous === undefined) delete process.env.ETHEREUM_RPC_URL
+    else process.env.ETHEREUM_RPC_URL = previous
+  })
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url === addressUrl) return Response.json({ coin_balance: 'unavailable' })
+    if (url === 'https://rpc.example') return Response.json({ result: '0xaa36a7' })
+    if (url === 'https://ethereum-rpc.publicnode.com') return Response.json({ result: '0x2' })
+    return Response.json({ items: [] })
+  })
+  const response = await GET(request)
+  assert.equal((await response.json()).balanceWei, '2')
+})

@@ -70,6 +70,18 @@ async function fetchRpcBalanceWei(address: string): Promise<string | null> {
 
   for (const endpoint of endpoints) {
     try {
+      if (configuredRpcUrl && endpoint === configuredRpcUrl) {
+        const chainResponse = await fetch(endpoint, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
+          signal: AbortSignal.timeout(3000),
+        })
+        if (!chainResponse.ok) continue
+        const chainData = (await chainResponse.json()) as { result?: unknown }
+        if (chainData.result !== '0x1') continue
+      }
       const res = await fetch(endpoint, {
         method: 'POST',
         cache: 'no-store',
@@ -92,6 +104,52 @@ async function fetchRpcBalanceWei(address: string): Promise<string | null> {
     }
   }
   return null
+}
+
+async function fetchRoutescanTransactions(address: string): Promise<unknown[] | null> {
+  const url = new URL('https://api.routescan.io/v2/network/mainnet/evm/1/etherscan/api')
+  url.search = new URLSearchParams({
+    module: 'account',
+    action: 'txlist',
+    address,
+    page: '1',
+    offset: '25',
+    sort: 'desc',
+  }).toString()
+  const data = await fetchJsonWithTimeout(url.toString(), 6500)
+  if (typeof data !== 'object' || data === null) return null
+  const result = data as { status?: unknown; message?: unknown; result?: unknown }
+  if (result.status === '0' && result.message === 'No transactions found' && Array.isArray(result.result) && result.result.length === 0) {
+    return []
+  }
+  if (result.status !== '1' || !Array.isArray(result.result)) return null
+
+  const transactions = result.result.map((item: unknown) => {
+    if (typeof item !== 'object' || item === null) return null
+    const tx = item as Record<string, unknown>
+    const seconds = typeof tx.timeStamp === 'string' && /^\d+$/.test(tx.timeStamp)
+      ? Number(tx.timeStamp)
+      : NaN
+    if (
+      typeof tx.hash !== 'string' ||
+      typeof tx.from !== 'string' ||
+      typeof tx.to !== 'string' ||
+      typeof tx.value !== 'string' ||
+      !/^\d+$/.test(tx.value) ||
+      !Number.isSafeInteger(seconds) ||
+      !Number.isFinite(new Date(seconds * 1000).getTime()) ||
+      (tx.isError !== '0' && tx.isError !== '1')
+    ) return null
+    return {
+      hash: tx.hash,
+      timestamp: new Date(seconds * 1000).toISOString(),
+      from: { hash: tx.from },
+      to: tx.to ? { hash: tx.to } : null,
+      value: tx.value,
+      status: tx.isError === '1' ? 'failed' : 'confirmed',
+    }
+  })
+  return transactions.every((item) => item !== null) ? transactions : null
 }
 
 export async function GET(request: NextRequest) {
@@ -158,10 +216,14 @@ export async function GET(request: NextRequest) {
     txJson === null ||
     !Array.isArray((txJson as { items?: unknown }).items)
   ) {
-    return NextResponse.json(
-      { error: 'Unable to retrieve transaction history from the data provider. Please retry.' },
-      { status: 502 },
-    )
+    const transactions = await fetchRoutescanTransactions(targetAddress)
+    if (transactions === null) {
+      return NextResponse.json(
+        { error: 'Unable to retrieve transaction history from the data provider. Please retry.' },
+        { status: 502 },
+      )
+    }
+    txJson = { items: transactions }
   }
 
   const lowerTarget = targetAddress.toLowerCase()
