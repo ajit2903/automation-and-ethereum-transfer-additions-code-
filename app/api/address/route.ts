@@ -45,14 +45,25 @@ type RawWithdrawal = {
   timestamp?: unknown
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs: number): Promise<unknown | null> {
+function hasItems(value: unknown): value is { items: unknown[] } {
+  return typeof value === 'object' && value !== null &&
+    'items' in value && Array.isArray(value.items)
+}
+
+async function fetchJsonWithTimeout(
+  url: string,
+  timeoutMs: number,
+  headers: Record<string, string> = {},
+): Promise<unknown | null> {
   try {
     const res = await fetch(url, {
       cache: 'no-store',
       headers: {
         Accept: 'application/json',
         'User-Agent': 'eth-validator-console/1.0',
+        ...headers,
       },
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     })
     if (!res.ok) return null
@@ -167,27 +178,29 @@ export async function GET(request: NextRequest) {
   let internalJson: unknown = null
   let wdJson: unknown = null
 
-  for (const baseApi of ADDRESS_PROVIDER_BASES) {
-    const base = `${baseApi}/addresses/${targetAddress}`
+  const apiKey = process.env.BLOCKSCOUT_API_KEY?.trim()
+  const providers: { base: string; headers: Record<string, string> }[] = [
+    ...(apiKey ? [{
+      base: 'https://api.blockscout.com/1/api/v2',
+      headers: { Authorization: `Bearer ${apiKey}` },
+    }] : []),
+    ...ADDRESS_PROVIDER_BASES.map((base) => ({ base, headers: {} })),
+  ]
+
+  for (const provider of providers) {
+    const base = `${provider.base}/addresses/${targetAddress}`
     const [candidateAddr, candidateTx, candidateInternal, candidateWd] = await Promise.all([
-      fetchJsonWithTimeout(base, 5500),
-      fetchJsonWithTimeout(`${base}/transactions`, 6500),
-      fetchJsonWithTimeout(`${base}/internal-transactions`, 4000),
-      fetchJsonWithTimeout(`${base}/withdrawals`, 4500),
+      fetchJsonWithTimeout(base, 5500, provider.headers),
+      fetchJsonWithTimeout(`${base}/transactions`, 6500, provider.headers),
+      fetchJsonWithTimeout(`${base}/internal-transactions`, 4000, provider.headers),
+      fetchJsonWithTimeout(`${base}/withdrawals`, 4500, provider.headers),
     ])
 
-    const txValid =
-      typeof candidateTx === 'object' &&
-      candidateTx !== null &&
-      Array.isArray((candidateTx as { items?: unknown }).items)
-
-    if (txValid || candidateAddr !== null) {
-      addrJson = candidateAddr
-      txJson = candidateTx
-      internalJson = candidateInternal
-      wdJson = candidateWd
-      if (txValid) break
-    }
+    if (addrJson === null && candidateAddr !== null) addrJson = candidateAddr
+    if (!hasItems(txJson) && hasItems(candidateTx)) txJson = candidateTx
+    if (!hasItems(internalJson) && hasItems(candidateInternal)) internalJson = candidateInternal
+    if (!hasItems(wdJson) && hasItems(candidateWd)) wdJson = candidateWd
+    if (addrJson !== null && hasItems(txJson) && hasItems(internalJson) && hasItems(wdJson)) break
   }
 
   let balanceWei: string | null = null
