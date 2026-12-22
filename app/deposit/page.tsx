@@ -1,7 +1,7 @@
-
 "use client"
 
 import { useState } from "react"
+import Link from "next/link"
 
 const ADDRESS = "0x9B7625Eb97AC328BAAcBbabCBCB14bcc7f06479C"
 
@@ -24,7 +24,7 @@ export default function DepositPage() {
       <p>Send ETH only on Ethereum Mainnet (Chain ID 1).</p>
       <h2>Receiving address</h2>
       <p style={{ overflowWrap: "anywhere", fontFamily: "monospace" }}>{ADDRESS}</p>
-      <button onClick={copyAddress}>
+      <button type="button" onClick={() => void copyAddress()}>
         {copied ? "Copied" : "Copy address"}
       </button>
       <p>
@@ -40,7 +40,7 @@ export default function DepositPage() {
         <li>Transfers are generally irreversible.</li>
       </ul>
       <p>This page displays the receiving address. It does not automatically verify client payments.</p>
-      <a href="/">Back to dashboard</a>
+      <Link href="/">Back to dashboard</Link>
     </main>
   )
 }
