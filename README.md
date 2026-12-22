@@ -2,7 +2,7 @@
 
 This is a public Ethereum operator console. It does not require OAuth credentials or other environment variables.
 
-Run `npm run dev` to start the site locally. In Codespaces, run `npm run dev -- --hostname 0.0.0.0 --port 8080` to use port 8080.
+Run `npm run dev` to start the site locally at `http://localhost:8080`. In Codespaces, run `npm run dev -- --hostname 0.0.0.0` to allow access through port forwarding.
 
 Deploy to Vercel by connecting the Git repository; no authentication environment variables are required.
 
