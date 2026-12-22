@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import OperatorConsole from './components/operator-console'
 
 const suppliedWithdrawalAddress = '0x9B7625Eb97AC328BAAcBbabCBCB14bcc7f06479C'
@@ -21,6 +22,10 @@ export default function Home() {
         <h1 style={{ margin: 0, fontSize: '1.85rem', lineHeight: 1.2 }}>
           Validator &amp; Address Operations Console
         </h1>
+        <p style={{ margin: '0.75rem 0 0' }}>
+          <Link href="/deposit">View ETH receiving address</Link>
+          {' · '}Shows the default address, not the monitored address selected below.
+        </p>
       </header>
 
       <OperatorConsole defaultAddress={suppliedWithdrawalAddress} />
