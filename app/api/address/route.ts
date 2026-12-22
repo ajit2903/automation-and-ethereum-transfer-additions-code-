@@ -63,7 +63,12 @@ async function fetchJsonWithTimeout(url: string, timeoutMs: number): Promise<unk
 }
 
 async function fetchRpcBalanceWei(address: string): Promise<string | null> {
-  for (const endpoint of RPC_BALANCE_ENDPOINTS) {
+  const configuredRpcUrl = process.env.ETHEREUM_RPC_URL?.trim()
+  const endpoints = configuredRpcUrl
+    ? [configuredRpcUrl, ...RPC_BALANCE_ENDPOINTS.filter((endpoint) => endpoint !== configuredRpcUrl)]
+    : RPC_BALANCE_ENDPOINTS
+
+  for (const endpoint of endpoints) {
     try {
       const res = await fetch(endpoint, {
         method: 'POST',

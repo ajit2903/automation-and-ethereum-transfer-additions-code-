@@ -58,7 +58,12 @@ export default function AddressActivity({ address }: { address: string }) {
   const [savedList, setSavedList] = useState<SavedAddress[]>([
     { address, label: 'Primary New Address' },
   ])
+  const [prevAddress, setPrevAddress] = useState(address)
   const [watchedAddress, setWatchedAddress] = useState(address)
+  if (prevAddress !== address) {
+    setPrevAddress(address)
+    setWatchedAddress(address)
+  }
   const [draftAddress, setDraftAddress] = useState('')
   const [draftLabel, setDraftLabel] = useState('')
   const [detailsByAddress, setDetailsByAddress] = useState<Record<string, AddressPayload>>({})
@@ -71,38 +76,44 @@ export default function AddressActivity({ address }: { address: string }) {
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
-    setWatchedAddress(address)
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY)
-      if (!raw) {
-        setSavedList([{ address, label: 'Primary Live Address' }])
-        return
-      }
-      const parsed = JSON.parse(raw) as unknown
-      if (!Array.isArray(parsed)) {
-        setSavedList([{ address, label: 'Primary Live Address' }])
-        return
-      }
-      const valid = parsed.filter(
-        (item): item is SavedAddress =>
-          typeof item === 'object' &&
-          item !== null &&
-          typeof (item as SavedAddress).address === 'string' &&
-          isValidEthAddress((item as SavedAddress).address) &&
-          typeof (item as SavedAddress).label === 'string',
-      )
-      if (valid.length > 0) {
-        const hasPrimary = valid.some(
-          (item) => item.address.toLowerCase() === address.toLowerCase(),
+    let cancelled = false
+    Promise.resolve().then(() => {
+      if (cancelled) return
+      try {
+        const raw = window.localStorage.getItem(STORAGE_KEY)
+        if (!raw) {
+          setSavedList([{ address, label: 'Primary Live Address' }])
+          return
+        }
+        const parsed = JSON.parse(raw) as unknown
+        if (!Array.isArray(parsed)) {
+          setSavedList([{ address, label: 'Primary Live Address' }])
+          return
+        }
+        const valid = parsed.filter(
+          (item): item is SavedAddress =>
+            typeof item === 'object' &&
+            item !== null &&
+            typeof (item as SavedAddress).address === 'string' &&
+            isValidEthAddress((item as SavedAddress).address) &&
+            typeof (item as SavedAddress).label === 'string',
         )
-        setSavedList(
-          hasPrimary ? valid : [{ address, label: 'Primary Live Address' }, ...valid],
-        )
-      } else {
+        if (valid.length > 0) {
+          const hasPrimary = valid.some(
+            (item) => item.address.toLowerCase() === address.toLowerCase(),
+          )
+          setSavedList(
+            hasPrimary ? valid : [{ address, label: 'Primary Live Address' }, ...valid],
+          )
+        } else {
+          setSavedList([{ address, label: 'Primary Live Address' }])
+        }
+      } catch {
         setSavedList([{ address, label: 'Primary Live Address' }])
       }
-    } catch {
-      setSavedList([{ address, label: 'Primary Live Address' }])
+    })
+    return () => {
+      cancelled = true
     }
   }, [address])
 
