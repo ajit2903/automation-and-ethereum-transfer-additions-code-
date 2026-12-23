@@ -20,6 +20,10 @@ Keep the validator's existing data directory and beacon node configuration. To a
 
 If browser policy blocks local requests from the hosted page, run the app on the Lighthouse machine with `npm run dev -- --port 8080`, open `http://localhost:8080`, and use `--http-allow-origin http://localhost:8080` instead. Grant local network access if the browser prompts. An empty keystore list means that Lighthouse instance has no imported signing keys; displaying on-chain validators or uploading deposit data does not import keys. Never run the same validator keys in two clients simultaneously.
 
+### Importing validator keystores
+
+The console's **Import validator keystores** form loads `keystore-m_12381_3600_*.json` files into a connected local or private-network validator client through Keymanager `POST /eth/v1/keystores`. It needs the keystore password and, if the keys ran elsewhere, an EIP-3076 slashing protection export, which Lighthouse imports before the keys. The browser reads the files and sends them only to the Lighthouse URL; the server proxy never accepts keystores or passwords. `deposit_data-*.json` files cannot be imported. Stop the keys in every other client first, and keep `--enable-doppelganger-protection` on the receiving client. Importing does not change withdrawal credentials.
+
 The site provides Lighthouse guidance, a public block feed, wallet transfers approved in a connected wallet, and a Lighthouse Keymanager console. The block feed does not control block production or route transactions. Set and verify withdrawal credentials in the official mainnet validator creation/deposit workflow before submitting a deposit. A validator's withdrawal address cannot be changed after it is set. The Lighthouse fee recipient is a separate setting from the withdrawal address.
 
 After connecting a wallet, the app checks its mainnet balance while the page is open and alerts on increases. This is best effort: increases offset by outgoing transfers or fees can be missed, and a balance change does not identify a payment or establish finality. It does not automatically transfer funds; check the destination and approve each transfer in your wallet.

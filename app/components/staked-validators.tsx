@@ -276,7 +276,9 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
     <div>
       <p style={{ margin: '0 0 0.75rem', color: '#526078', fontSize: '0.9rem' }}>
         Upload your full <code>deposit_data-*.json</code> file, or paste the full JSON / validator
-        indices / public keys below to load all staked validators at once.
+        indices / public keys below to load all staked validators at once. This only displays
+        validators. To run them, import their <code>keystore-m_12381_3600_*.json</code> files in
+        the Lighthouse Validator Keymanager Console.
       </p>
 
       <div style={{ marginBottom: '0.75rem' }}>
