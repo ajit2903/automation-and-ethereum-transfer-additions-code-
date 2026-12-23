@@ -1,6 +1,7 @@
 'use client'
 
-import { memo, useCallback, useDeferredValue, useState } from 'react'
+import { memo, useCallback, useState } from 'react'
+import { isValidatorPublicKey } from './keymanager-connection.mjs'
 
 type LighthouseConfigGuideProps = {
   defaultAddress: string
@@ -79,28 +80,26 @@ export default function LighthouseConfigGuide({ defaultAddress }: LighthouseConf
   const [validatorPubkey, setValidatorPubkey] = useState('')
   const [copiedId, setCopiedId] = useState<string | null>(null)
 
-  const deferredAddress = useDeferredValue(address)
-  const deferredPubkey = useDeferredValue(validatorPubkey)
-
   const addressValid = isValidEthAddress(address)
-  const deferredAddressValid = isValidEthAddress(deferredAddress)
-  const effectiveAddress = deferredAddressValid ? deferredAddress.trim() : defaultAddress
-  const effectivePubkey = deferredPubkey.trim() || '0xYOUR_VALIDATOR_PUBKEY'
+  const effectiveAddress = addressValid ? address.trim() : defaultAddress
+  const effectivePubkey = validatorPubkey.trim()
 
-  const cliFlagsSnippet = [
-    `# Lighthouse Beacon Node`,
-    `lighthouse bn --network mainnet --suggested-fee-recipient=${effectiveAddress}`,
-    ``,
-    `# Lighthouse Validator Client`,
-    `lighthouse vc --network mainnet --suggested-fee-recipient=${effectiveAddress}`,
-  ].join('\n')
+  const feeRecipientFlag = `--suggested-fee-recipient=${effectiveAddress}`
+  const cliFlagsSnippet = `--http --http-port 5062 ${feeRecipientFlag}`
 
   const keymanagerSnippet = [
-    `# Run on the machine hosting your Lighthouse Validator Client (default port 5062)`,
-    `curl -X POST "http://127.0.0.1:5062/eth/v1/validator/${effectivePubkey}/feerecipient" \\`,
-    `  -H "Authorization: Bearer $(cat ~/.lighthouse/mainnet/validators/api-token.txt)" \\`,
-    `  -H "Content-Type: application/json" \\`,
-    `  -d '{"ethaddress":"${effectiveAddress}"}'`,
+    `(`,
+    `  token_file="\${LIGHTHOUSE_TOKEN_FILE:-$HOME/.lighthouse/mainnet/validators/api-token.txt}"`,
+    `  if [ ! -f "$token_file" ] || [ ! -r "$token_file" ] || [ ! -s "$token_file" ]; then`,
+    `    echo 'Check http://127.0.0.1:5062/lighthouse/auth and set LIGHTHOUSE_TOKEN_FILE to the token_path.' >&2`,
+    `    exit 1`,
+    `  fi`,
+    `  token=$(cat "$token_file") || exit 1`,
+    `  printf 'Authorization: Bearer %s\\n' "$token" |`,
+    `    curl --noproxy '*' -fsS -X POST "http://127.0.0.1:5062/eth/v1/validator/${effectivePubkey}/feerecipient" \\`,
+    `      -H @- -H "Content-Type: application/json" \\`,
+    `      -d '{"ethaddress":"${effectiveAddress}"}'`,
+    `)`,
   ].join('\n')
 
   const handleCopy = useCallback(async (id: string, text: string) => {
@@ -158,8 +157,15 @@ export default function LighthouseConfigGuide({ defaultAddress }: LighthouseConf
       </div>
 
       <div style={{ marginBottom: '1rem' }}>
+        <p>
+          Use the original mainnet validator client and its data directory. If{' '}
+          <code>lighthouse --network mainnet account validator list</code> reports no definitions,
+          locate the original configuration first. Do not start a second signer. For an existing
+          beacon node, the fee flag alone is <code>{feeRecipientFlag}</code>; keep its execution
+          endpoint and JWT settings.
+        </p>
         <CommandBlock
-          title="1. Lighthouse startup flags (Beacon Node & Validator Client)"
+          title="1. Flags to add to the existing lighthouse vc command (not a separate command)"
           snippet={cliFlagsSnippet}
           copied={copiedId === 'cli'}
           onCopy={copyCli}
@@ -193,12 +199,16 @@ export default function LighthouseConfigGuide({ defaultAddress }: LighthouseConf
             }}
           />
         </div>
-        <CommandBlock
-          title="2. Live update via Lighthouse Keymanager API (no key regeneration)"
-          snippet={keymanagerSnippet}
-          copied={copiedId === 'keymanager'}
-          onCopy={copyKeymanager}
-        />
+        {isValidatorPublicKey(effectivePubkey) && addressValid ? (
+          <CommandBlock
+            title="2. Live update via Lighthouse Keymanager API (no key regeneration)"
+            snippet={keymanagerSnippet}
+            copied={copiedId === 'keymanager'}
+            onCopy={copyKeymanager}
+          />
+        ) : (
+          <p>Enter a valid target address and a full validator public key to generate the live update command.</p>
+        )}
       </div>
 
       <p style={{ marginBottom: 0, color: '#526078', fontSize: '0.9rem' }}>

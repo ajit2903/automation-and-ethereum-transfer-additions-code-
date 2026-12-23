@@ -6,11 +6,23 @@ Run `npm run dev` to start the site locally. In Codespaces, run `npm run dev -- 
 
 Deploy to Vercel by connecting the Git repository; no authentication environment variables are required.
 
-For a Lighthouse Keymanager API at `http://127.0.0.1:5062`, open the console in a browser on the Lighthouse machine. Local and private-IP nodes always use direct browser requests; the server proxy is disabled because Vercel cannot reach your machine's localhost. The bearer token is not saved; direct mode sends it only to Lighthouse, while an explicitly enabled proxy for a public node also receives it on the app's backend.
+## Local Lighthouse Keymanager
+
+Port `5052` is the beacon node API (`lighthouse bn`). Port `5062` is the separate validator client API (`lighthouse vc --http`), not a web login. The `/deposit` page only displays a receiving address. Neither the page nor a connected wallet supplies a validator configuration.
+
+On the validator machine, check `http://127.0.0.1:5062/lighthouse/auth` without a token. A running Lighthouse validator API returns JSON with `token_path` (a file path, not the token). HTML or a Next.js component stream is not a Keymanager response. Do not send a token to that address. If the configured token file differs from the mainnet default, set `LIGHTHOUSE_TOKEN_FILE` to its path for the generated terminal command. Never publish the token.
+
+If there is no listener, `lighthouse --network mainnet account validator list` checks the default validator definitions without starting a signer. A missing `validator_definitions.yml` means that directory is not configured. Locate the original validator host or directory; use `lighthouse --network mainnet account validator --validator-dir /path/to/validators list` to check a custom directory. Preserve the original slashing protection database. An empty client does not restore access.
+
+Open the console in a browser on the Lighthouse machine. Local and private-IP nodes always use direct browser requests; the server proxy is disabled because Vercel cannot reach your machine's localhost. The bearer token is not saved; direct mode sends it only to Lighthouse, while an explicitly enabled proxy for a public node also receives it on the app's backend.
 
 Keep the validator's existing data directory and beacon node configuration. To allow the console's browser requests, add `--http --http-port 5062 --http-allow-origin https://YOUR-APP.vercel.app` to that client's startup command, replacing the origin with the console's exact scheme, hostname, and port (no path). The console displays the origin-specific flags. Keep the API bound to localhost; do not expose port 5062 publicly.
 
 If browser policy blocks local requests from the hosted page, run the app on the Lighthouse machine with `npm run dev -- --port 8080`, open `http://localhost:8080`, and use `--http-allow-origin http://localhost:8080` instead. Grant local network access if the browser prompts. An empty keystore list means that Lighthouse instance has no imported signing keys; displaying on-chain validators or uploading deposit data does not import keys. Never run the same validator keys in two clients simultaneously.
+
+### Importing validator keystores
+
+The console's **Import validator keystores** form loads `keystore-m_12381_3600_*.json` files into a connected local or private-network validator client through Keymanager `POST /eth/v1/keystores`. It needs the keystore password and, if the keys ran elsewhere, an EIP-3076 slashing protection export, which Lighthouse imports before the keys. The browser reads the files and sends them only to the Lighthouse URL; the server proxy never accepts keystores or passwords. `deposit_data-*.json` files cannot be imported. Stop the keys in every other client first, and keep `--enable-doppelganger-protection` on the receiving client. Importing does not change withdrawal credentials.
 
 The site provides Lighthouse guidance, a public block feed, wallet transfers approved in a connected wallet, and a Lighthouse Keymanager console. The block feed does not control block production or route transactions. Set and verify withdrawal credentials in the official mainnet validator creation/deposit workflow before submitting a deposit. A validator's withdrawal address cannot be changed after it is set. The Lighthouse fee recipient is a separate setting from the withdrawal address.
 

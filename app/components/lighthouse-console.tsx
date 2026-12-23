@@ -1,13 +1,42 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { isLocalKeymanagerUrl } from './keymanager-connection.mjs'
+import { useEffect, useRef, useState } from 'react'
+import {
+  isLocalKeymanagerUrl,
+  normalizeBearerToken,
+  parseKeystoreFile,
+  parseSlashingProtectionFile,
+  readImportStatuses,
+  readKeystorePublicKeys,
+} from './keymanager-connection.mjs'
 
 type ValidatorFeeState = {
   pubkey: string
   feeRecipient: string | null
   status: string | null
 }
+
+type SelectedKeystore = {
+  fileName: string
+  pubkey: string
+  path: string | null
+  keystore: string
+}
+
+type SlashingProtectionFile = {
+  fileName: string
+  interchange: string
+  pubkeys: string[]
+}
+
+type ImportResult = {
+  pubkey: string
+  status: 'imported' | 'duplicate' | 'error'
+  message: string | null
+}
+
+const MAX_KEYSTORE_FILE_BYTES = 64 * 1024
+const MAX_SLASHING_PROTECTION_FILE_BYTES = 20 * 1024 * 1024
 
 function isValidEthAddress(value: string) {
   return /^0x[a-fA-F0-9]{40}$/.test(value.trim())
@@ -37,11 +66,21 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
   const [updatingPubkey, setUpdatingPubkey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
+  const keystoreInputRef = useRef<HTMLInputElement>(null)
+  const slashingInputRef = useRef<HTMLInputElement>(null)
+  const [selectedKeystores, setSelectedKeystores] = useState<SelectedKeystore[]>([])
+  const [keystorePassword, setKeystorePassword] = useState('')
+  const [slashingFile, setSlashingFile] = useState<SlashingProtectionFile | null>(null)
+  const [keysStoppedElsewhere, setKeysStoppedElsewhere] = useState(false)
+  const [isImporting, setIsImporting] = useState(false)
+  const [importResults, setImportResults] = useState<ImportResult[]>([])
+  const [importError, setImportError] = useState<string | null>(null)
+  const [importMessage, setImportMessage] = useState<string | null>(null)
 
   const normalizedBaseUrl = apiUrl.trim().replace(/\/+$/, '')
   const isLocalNode = isLocalKeymanagerUrl(normalizedBaseUrl)
   const proxyEnabled = useServerProxy && !isLocalNode
-  const trimmedToken = bearerToken.trim()
+  const trimmedToken = normalizeBearerToken(bearerToken)
   const cleanTarget = targetAddress.trim()
   const targetValid = isValidEthAddress(cleanTarget)
 
@@ -77,10 +116,10 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
     })
   }
 
-  const connectAndLoadValidators = async (event: React.FormEvent) => {
-    event.preventDefault()
+  const loadValidators = async () => {
     setError(null)
     setStatusMessage(null)
+    setValidators([])
 
     if (!normalizedBaseUrl || !trimmedToken) {
       setError('Enter your Lighthouse Keymanager API URL and bearer token first.')
@@ -98,22 +137,11 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
         )
       }
 
-      const json = (await response.json()) as {
-        data?: Array<{ validating_pubkey?: unknown }>
-      }
-
-      const pubkeys = Array.isArray(json.data)
-        ? json.data
-            .map((item) =>
-              typeof item?.validating_pubkey === 'string' ? item.validating_pubkey : null,
-            )
-            .filter((pk): pk is string => pk !== null)
-        : []
+      const pubkeys = await readKeystorePublicKeys(response)
 
       if (pubkeys.length === 0) {
-        setValidators([])
         setStatusMessage(
-          'Connected to Lighthouse, but this client has no validator keystores. On-chain validator lookups and deposit_data files do not import signing keys.',
+          'Connected to Lighthouse, but this client has no validator keystores. On-chain validator lookups and deposit_data files do not import signing keys. Use "Import validator keystores" below with your keystore-m_12381_3600_*.json files.',
         )
         return
       }
@@ -152,6 +180,11 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
     } finally {
       setIsLoading(false)
     }
+  }
+
+  const connectAndLoadValidators = async (event: React.FormEvent) => {
+    event.preventDefault()
+    await loadValidators()
   }
 
   const updateFeeRecipient = async (pubkey: string) => {
@@ -202,6 +235,141 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
       setUpdatingPubkey(null)
     }
   }
+
+  const resetImportFeedback = () => {
+    setImportError(null)
+    setImportMessage(null)
+    setImportResults([])
+  }
+
+  const handleKeystoreFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    resetImportFeedback()
+    const parsed: SelectedKeystore[] = []
+    const problems: string[] = []
+    for (const file of Array.from(event.target.files ?? [])) {
+      if (file.size > MAX_KEYSTORE_FILE_BYTES) {
+        problems.push(`${file.name}: too large to be a validator keystore.`)
+        continue
+      }
+      try {
+        const keystore = parseKeystoreFile(await file.text())
+        if (parsed.some((item) => item.pubkey === keystore.pubkey)) {
+          problems.push(`${file.name}: same validator as another selected file, skipped.`)
+          continue
+        }
+        parsed.push({ fileName: file.name, ...keystore })
+      } catch (fileError) {
+        problems.push(
+          `${file.name}: ${fileError instanceof Error ? fileError.message : 'Unable to read file.'}`,
+        )
+      }
+    }
+    setSelectedKeystores(parsed)
+    if (problems.length > 0) setImportError(problems.join(' '))
+  }
+
+  const handleSlashingFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    resetImportFeedback()
+    setSlashingFile(null)
+    const file = event.target.files?.[0]
+    if (!file) return
+    try {
+      if (file.size > MAX_SLASHING_PROTECTION_FILE_BYTES) {
+        throw new Error('File is too large for a slashing protection export.')
+      }
+      setSlashingFile({ fileName: file.name, ...parseSlashingProtectionFile(await file.text()) })
+    } catch (fileError) {
+      event.target.value = ''
+      setImportError(
+        `${file.name}: ${fileError instanceof Error ? fileError.message : 'Unable to read file.'}`,
+      )
+    }
+  }
+
+  const importKeystores = async (event: React.FormEvent) => {
+    event.preventDefault()
+    resetImportFeedback()
+
+    if (!isLocalNode) {
+      setImportError(
+        'Keystore import only works in direct mode with a validator client on this machine or your private network, so keystores and passwords never pass through this app\'s server.',
+      )
+      return
+    }
+    if (!trimmedToken) {
+      setImportError('Enter the Keymanager API bearer token above first.')
+      return
+    }
+    if (selectedKeystores.length === 0) {
+      setImportError('Choose at least one keystore-m_12381_3600_*.json file.')
+      return
+    }
+    if (!keystorePassword) {
+      setImportError('Enter the password you set when these keystores were created.')
+      return
+    }
+    if (!keysStoppedElsewhere) {
+      setImportError('Confirm that these validator keys are stopped in every other validator client.')
+      return
+    }
+
+    const batch = selectedKeystores
+    setIsImporting(true)
+    try {
+      const response = await keymanagerFetch('/eth/v1/keystores', {
+        method: 'POST',
+        body: {
+          keystores: batch.map((item) => item.keystore),
+          passwords: batch.map(() => keystorePassword),
+          ...(slashingFile ? { slashing_protection: slashingFile.interchange } : {}),
+        },
+      })
+      if (!response.ok) {
+        const body = await response.text()
+        throw new Error(`HTTP ${response.status}: ${body || 'Import rejected by Lighthouse.'}`)
+      }
+
+      const results = (await readImportStatuses(response, batch.length)).map((result, index) => ({
+        pubkey: batch[index].pubkey,
+        ...result,
+      }))
+      setImportResults(results)
+      const imported = results.filter((result) => result.status === 'imported').length
+      const duplicates = results.filter((result) => result.status === 'duplicate').length
+      const failed = results.length - imported - duplicates
+      const summary = `Imported ${imported}, already loaded ${duplicates}, failed ${failed}.`
+      if (failed > 0) {
+        setImportError(`${summary} See the reasons below.`)
+      } else {
+        setImportMessage(
+          imported > 0
+            ? `${summary} If doppelganger protection is enabled, Lighthouse waits about 2–3 epochs before signing.`
+            : summary,
+        )
+        setSelectedKeystores([])
+        setSlashingFile(null)
+        setKeysStoppedElsewhere(false)
+        if (keystoreInputRef.current) keystoreInputRef.current.value = ''
+        if (slashingInputRef.current) slashingInputRef.current.value = ''
+      }
+      if (imported > 0) await loadValidators()
+    } catch (importFailure) {
+      const detail =
+        importFailure instanceof Error ? importFailure.message : 'Unable to import keystores.'
+      setImportError(
+        importFailure instanceof TypeError
+          ? `${detail} Check that Lighthouse is running with --http-allow-origin ${window.location.origin}.`
+          : detail,
+      )
+    } finally {
+      setKeystorePassword('')
+      setIsImporting(false)
+    }
+  }
+
+  const missingSlashingProtection = slashingFile
+    ? selectedKeystores.filter((item) => !slashingFile.pubkeys.includes(item.pubkey))
+    : []
 
   return (
     <div>
@@ -326,10 +494,21 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
         {isLocalNode && (
           <div style={{ marginBottom: '0.75rem', color: '#526078', fontSize: '0.85rem' }}>
             <p>
-              Local node detected: requests go directly from this browser to Lighthouse, never
-              through the Vercel proxy. Use a browser on the machine running Lighthouse (or with
-              access to its private network).
+              This is a local address, not a confirmed connection. Your browser contacts the
+              validator client directly, without the server proxy. Port 5062 is an API, not a
+              login page. Running <code>lighthouse bn</code> on port 5052 does not start it.
             </p>
+            {normalizedBaseUrl === 'http://127.0.0.1:5062' && (
+              <p>
+                On the validator machine,{' '}
+                <a href="http://127.0.0.1:5062/lighthouse/auth" target="_blank" rel="noreferrer">
+                  check the Keymanager token file path
+                </a>
+                . Expect JSON with <code>token_path</code>, not the token itself. If a web page
+                opens instead, do not enter a token. If there is no connection, check the
+                original validator client and its data directory before starting another client.
+              </p>
+            )}
             <p>
               Keep your existing validator data directory and beacon node settings. If CORS blocks
               the connection, restart that same client with these additional flags:
@@ -476,6 +655,201 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
           </table>
         </div>
       )}
+
+      <form
+        onSubmit={(event) => void importKeystores(event)}
+        style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid #d8deea' }}
+      >
+        <h3 style={{ margin: '0 0 0.4rem', fontSize: '0.98rem' }}>Import validator keystores</h3>
+        <p style={{ margin: '0 0 0.75rem', color: '#526078', fontSize: '0.85rem' }}>
+          Upload the <code>keystore-m_12381_3600_*.json</code> files and their password to load
+          validators into the Lighthouse client above (Keymanager <code>POST /eth/v1/keystores</code>
+          ). <code>deposit_data</code> files cannot be imported. Files are read in this browser and
+          sent only to that Lighthouse URL, never to this app&apos;s server. Importing does not
+          change withdrawal credentials.
+        </p>
+
+        {!isLocalNode && (
+          <p style={{ margin: '0 0 0.75rem', color: '#8a1c1c', fontSize: '0.85rem' }}>
+            Keystore import is only available for a validator client on this machine or your
+            private network, for example <code>http://127.0.0.1:5062</code>.
+          </p>
+        )}
+
+        <div style={{ marginBottom: '0.75rem' }}>
+          <label
+            htmlFor="lh-keystore-files"
+            style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.3rem' }}
+          >
+            Validator keystore files
+          </label>
+          <input
+            id="lh-keystore-files"
+            ref={keystoreInputRef}
+            type="file"
+            multiple
+            accept=".json,application/json"
+            disabled={isImporting}
+            onChange={(event) => void handleKeystoreFiles(event)}
+            style={{ fontSize: '0.85rem' }}
+          />
+          {selectedKeystores.length > 0 && (
+            <ul style={{ margin: '0.45rem 0 0', paddingLeft: '1.1rem', fontSize: '0.82rem' }}>
+              {selectedKeystores.map((item) => (
+                <li key={item.pubkey} style={{ overflowWrap: 'anywhere' }}>
+                  <code title={item.pubkey}>{shortenPubkey(item.pubkey)}</code>
+                  {item.path ? ` · ${item.path}` : ''} · {item.fileName}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div style={{ marginBottom: '0.75rem' }}>
+          <label
+            htmlFor="lh-keystore-password"
+            style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.3rem' }}
+          >
+            Keystore password
+          </label>
+          <input
+            id="lh-keystore-password"
+            type="password"
+            value={keystorePassword}
+            onChange={(event) => setKeystorePassword(event.target.value)}
+            autoComplete="off"
+            disabled={isImporting}
+            style={{
+              width: '100%',
+              maxWidth: '420px',
+              boxSizing: 'border-box',
+              padding: '0.45rem 0.65rem',
+              border: '1px solid #9aa8bd',
+              borderRadius: '6px',
+              fontFamily: 'monospace',
+              fontSize: '0.85rem',
+              touchAction: 'manipulation',
+            }}
+          />
+          <p style={{ margin: '0.3rem 0 0', color: '#526078', fontSize: '0.8rem' }}>
+            The same password is used for every selected file. Import files with different
+            passwords separately. The password is not saved and is cleared after each attempt.
+          </p>
+        </div>
+
+        <div style={{ marginBottom: '0.75rem' }}>
+          <label
+            htmlFor="lh-slashing-file"
+            style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.3rem' }}
+          >
+            Slashing protection file (EIP-3076, recommended if these keys ran elsewhere)
+          </label>
+          <input
+            id="lh-slashing-file"
+            ref={slashingInputRef}
+            type="file"
+            accept=".json,application/json"
+            disabled={isImporting}
+            onChange={(event) => void handleSlashingFile(event)}
+            style={{ fontSize: '0.85rem' }}
+          />
+          {missingSlashingProtection.length > 0 && (
+            <p style={{ margin: '0.3rem 0 0', color: '#8a4b00', fontSize: '0.8rem' }}>
+              This file has no history for {missingSlashingProtection.length} selected keystore(s).
+            </p>
+          )}
+        </div>
+
+        <label
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: '0.45rem',
+            marginBottom: '0.75rem',
+            fontSize: '0.84rem',
+            color: '#526078',
+            cursor: 'pointer',
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={keysStoppedElsewhere}
+            disabled={isImporting}
+            onChange={(event) => setKeysStoppedElsewhere(event.target.checked)}
+          />
+          <span>
+            These keys are stopped in every other validator client and will not be restarted
+            there. Running the same key in two clients can get the validator slashed.
+          </span>
+        </label>
+
+        <button
+          type="submit"
+          disabled={isImporting || !isLocalNode || selectedKeystores.length === 0}
+          style={{
+            padding: '0.5rem 0.9rem',
+            border: '1px solid #172033',
+            borderRadius: '6px',
+            background: '#172033',
+            color: '#fff',
+            cursor: isImporting ? 'wait' : 'pointer',
+            touchAction: 'manipulation',
+          }}
+        >
+          {isImporting
+            ? 'Importing… (decrypting can take a minute)'
+            : `Import ${selectedKeystores.length} keystore(s)`}
+        </button>
+
+        {importError && (
+          <p
+            role="alert"
+            style={{
+              marginTop: '0.75rem',
+              marginBottom: 0,
+              padding: '0.65rem 0.75rem',
+              color: '#8a1c1c',
+              background: '#fff0f0',
+              borderRadius: '6px',
+              fontSize: '0.85rem',
+            }}
+          >
+            {importError}
+          </p>
+        )}
+
+        {importMessage && (
+          <p
+            role="status"
+            style={{
+              marginTop: '0.75rem',
+              marginBottom: 0,
+              padding: '0.65rem 0.75rem',
+              color: '#14532d',
+              background: '#ecfdf5',
+              borderRadius: '6px',
+              fontSize: '0.85rem',
+            }}
+          >
+            {importMessage}
+          </p>
+        )}
+
+        {importResults.length > 0 && (
+          <ul style={{ margin: '0.6rem 0 0', paddingLeft: '1.1rem', fontSize: '0.82rem' }}>
+            {importResults.map((result) => (
+              <li key={result.pubkey} style={{ overflowWrap: 'anywhere' }}>
+                <code title={result.pubkey}>{shortenPubkey(result.pubkey)}</code>:{' '}
+                {result.status === 'imported'
+                  ? 'Imported'
+                  : result.status === 'duplicate'
+                    ? 'Already loaded'
+                    : `Failed${result.message ? ` (${result.message})` : ''}`}
+              </li>
+            ))}
+          </ul>
+        )}
+      </form>
     </div>
   )
 }

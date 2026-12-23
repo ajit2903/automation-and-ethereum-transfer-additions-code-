@@ -233,7 +233,7 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
 
   const batchBlsCommand =
     unlockedValidators.length > 0
-      ? `./deposit generate-bls-to-execution-change \\\n  --chain=mainnet \\\n  --validator_start_index=${cleanMnemonicStart} \\\n  --validator_indices=${unlockedValidators.map((v) => v.index).join(',')} \\\n  --bls_withdrawal_credentials_list=${unlockedValidators.map((v) => v.withdrawalCredentials).join(',')} \\\n  --execution_address=${liveAddress}`
+      ? `./deposit generate-bls-to-execution-change \\\n  --chain=mainnet \\\n  --validator_start_index=${cleanMnemonicStart} \\\n  --validator_indices=${unlockedValidators.map((v) => v.index).join(',')} \\\n  --bls_withdrawal_credentials_list=${unlockedValidators.map((v) => v.withdrawalCredentials).join(',')} \\\n  --withdrawal_address=${liveAddress}`
       : null
 
   const handleCopyCommand = async () => {
@@ -276,7 +276,9 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
     <div>
       <p style={{ margin: '0 0 0.75rem', color: '#526078', fontSize: '0.9rem' }}>
         Upload your full <code>deposit_data-*.json</code> file, or paste the full JSON / validator
-        indices / public keys below to load all staked validators at once.
+        indices / public keys below to load all staked validators at once. This only displays
+        validators. To run them, import their <code>keystore-m_12381_3600_*.json</code> files in
+        the Lighthouse Validator Keymanager Console.
       </p>
 
       <div style={{ marginBottom: '0.75rem' }}>
@@ -546,6 +548,19 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
               >
                 <code>{batchBlsCommand}</code>
               </pre>
+              <p style={{ margin: '0.45rem 0 0', color: '#526078', fontSize: '0.8rem' }}>
+                Run offline with{' '}
+                <a
+                  href="https://github.com/ethstaker/ethstaker-deposit-cli/releases/latest"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  ethstaker-deposit-cli
+                </a>
+                . It asks for the original mnemonic that created these validators and refuses if it
+                does not match. Loading validators here does not prove ownership or import keys. The
+                withdrawal address can be set only once.
+              </p>
             </div>
           )}
 
