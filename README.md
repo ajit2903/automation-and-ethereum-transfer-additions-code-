@@ -18,6 +18,8 @@ Open the console in a browser on the Lighthouse machine. Local and private-IP no
 
 Keep the validator's existing data directory and beacon node configuration. To allow the console's browser requests, add `--http --http-port 5062 --http-allow-origin https://YOUR-APP.vercel.app` to that client's startup command, replacing the origin with the console's exact scheme, hostname, and port (no path). The console displays the origin-specific flags. Keep the API bound to localhost; do not expose port 5062 publicly.
 
+Without `--http-allow-origin`, Lighthouse answers the browser's CORS preflight with `403 CORS request forbidden: origin not allowed`, so the console cannot connect even with a valid token. If the validator client is started by a script such as `~/ethereum-mainnet/node.sh` whose `lighthouse vc` command contains `--http-port 5062`, `bash scripts/allow-console.sh` asks for the console address and adds it (plus `http://localhost:8080`) to that command. It then restarts only the validator client and checks browser access and the token without printing it. Set `NODE_SCRIPT` or `LIGHTHOUSE_TOKEN_FILE` for other paths.
+
 If browser policy blocks local requests from the hosted page, run the app on the Lighthouse machine with `npm run dev -- --port 8080`, open `http://localhost:8080`, and use `--http-allow-origin http://localhost:8080` instead. Grant local network access if the browser prompts. An empty keystore list means that Lighthouse instance has no imported signing keys; displaying on-chain validators or uploading deposit data does not import keys. Never run the same validator keys in two clients simultaneously.
 
 ### Importing validator keystores
