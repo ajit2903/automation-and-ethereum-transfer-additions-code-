@@ -24,6 +24,8 @@ Use **Check browser access without a token** in Lighthouse Console with the defa
 
 For an exposed token, run `bash scripts/allow-console.sh --rotate-token https://YOUR-APP.vercel.app` with the trusted dashboard origin. This requires the default mainnet token file. A configuration change or rotation briefly interrupts validator duties. Rotation stops the identified VC, moves `api-token.txt` aside as `api-token.txt.revoked.<timestamp>`, and starts the client so Lighthouse generates a fresh token. Update any other local tools using the old token. Do not share either token or put it in Vercel environment variables.
 
+If Terminal accepts the token but the console reports HTTP 403, run `bash scripts/check-browser-token.sh` (it uses `sudo tcpdump` on the loopback interface), then click **Load validators from Lighthouse**. It compares the browser's `Authorization` header with `api-token.txt` and any `api-token.txt.revoked.*` file, and prints only the page origin, the result and token lengths. If no request arrives, press Ctrl+C: the page did not send the token to port 5062.
+
 If browser policy blocks local requests from the hosted page, run the app on the Lighthouse machine with `npm run dev -- --hostname 127.0.0.1 --port 8080`, open `http://localhost:8080`, and use `--http-allow-origin http://localhost:8080` instead. An empty keystore list means that Lighthouse instance has no imported signing keys; displaying on-chain validators or uploading deposit data does not import keys. Never run the same validator keys in two clients simultaneously.
 
 ### Importing validator keystores
