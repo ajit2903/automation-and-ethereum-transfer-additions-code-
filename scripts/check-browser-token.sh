@@ -30,15 +30,62 @@ if [ "$(id -u)" -ne 0 ]; then
   run=sudo
 fi
 
-trap 'echo; echo "Stopped. No request with a token reached Lighthouse on port $PORT, so the page did not send it to http://127.0.0.1:$PORT."; exit 130' INT
+workdir=$(mktemp -d "${TMPDIR:-/tmp}/lh-token-check.XXXXXX") || die "mktemp failed"
+flag="$workdir/capture-ok"
+done_flag="$workdir/capture-done"
+selftest_pid=
+# shellcheck disable=SC2317 # invoked by trap
+cleanup() {
+  [ -n "$selftest_pid" ] && kill "$selftest_pid" 2> /dev/null
+  rm -rf "$workdir"
+}
+trap cleanup EXIT
+# shellcheck disable=SC2317 # invoked by trap
+stopped() {
+  echo
+  if [ -f "$flag" ]; then
+    echo "Stopped. The capture worked, but no browser request reached Lighthouse on port $PORT."
+    echo "The page sent its request somewhere else. Check that the 'Lighthouse Keymanager URL' box is exactly http://127.0.0.1:$PORT"
+    echo "and that this browser runs on this computer."
+  else
+    echo "Stopped. The capture self-test was not seen, so this check could not watch port $PORT."
+    echo "Check that Lighthouse is running: bash ~/ethereum-mainnet/node.sh status"
+  fi
+  exit 130
+}
+trap stopped INT
+
+# Token-free requests to the unauthenticated /lighthouse/auth route prove the capture works and,
+# once a token has been captured, make tcpdump write again so it exits on the closed pipe.
+probe() {
+  curl -q --noproxy '*' -s -o /dev/null -m 5 "http://127.0.0.1:$PORT/lighthouse/auth?$1"
+}
+(
+  tries=0
+  while :; do
+    sleep 1
+    if [ -f "$done_flag" ]; then
+      sleep 1
+      probe capture-done
+      sleep 1
+      probe capture-done
+      exit 0
+    fi
+    if [ ! -f "$flag" ] && [ "$tries" -lt 10 ]; then
+      tries=$((tries + 1))
+      probe capture-self-test
+    fi
+  done
+) &
+selftest_pid=$!
 
 echo
-echo "Watching port $PORT. Now click 'Load validators from Lighthouse' in your browser."
-echo "If no 'Seen:' line appears within 15 seconds of clicking, press Ctrl+C."
+echo "Testing the capture with a token-free request to Lighthouse..."
+echo "If 'Capture works' does not appear within 15 seconds, or no 'Seen:' line appears within 15 seconds of clicking, press Ctrl+C."
 
 # Prints the page origin and the Authorization header of the first request that has one.
 # tcpdump -A prints each HTTP header on its own line; a blank line ends the headers.
-captured=$($run tcpdump -i "$iface" -l -n -A -s 0 "tcp dst port $PORT" 2> /dev/null | LC_ALL=C awk '
+captured=$($run tcpdump -i "$iface" -l -n -A -s 0 "tcp dst port $PORT" 2> /dev/null | LC_ALL=C awk -v flag="$flag" -v done_flag="$done_flag" '
   { sub(/\r$/, "") }
   match($0, /(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD) \/[^ ]* HTTP\/1\.[01]$/) {
     req = substr($0, RSTART)
@@ -51,14 +98,28 @@ captured=$($run tcpdump -i "$iface" -l -n -A -s 0 "tcp dst port $PORT" 2> /dev/n
   tolower(substr($0, 1, 15)) == "authorization: " { auth = substr($0, 16); hasauth = 1; next }
   $0 == "" {
     inreq = 0
+    if (index(req, "capture-self-test") && !hasauth) {
+      if (!selftest) {
+        selftest = 1
+        printf "" > flag
+        close(flag)
+        print "Capture works. Now click Load validators from Lighthouse in your browser." | "cat 1>&2"
+        close("cat 1>&2")
+      }
+      next
+    }
     print "Seen: " req " from " origin (hasauth ? " (with token)" : " (no token)") | "cat 1>&2"
     close("cat 1>&2")
-    if (hasauth) { print origin; print auth; exit }
+    if (hasauth) {
+      print origin
+      print auth
+      printf "" > done_flag
+      close(done_flag)
+      exit
+    }
   }
 ')
-trap - INT
-
-[ -n "$captured" ] || die "no request with a token was captured"
+[ -n "$captured" ] || stopped
 origin=${captured%%$'\n'*}
 sent=${captured#*$'\n'}
 
