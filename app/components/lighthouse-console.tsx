@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react'
 import {
+  checkKeymanagerAuthorization,
+  checkLocalBrowserAccess,
+  DEFAULT_KEYMANAGER_URL,
   isLocalKeymanagerUrl,
   normalizeBearerToken,
   parseKeystoreFile,
@@ -48,7 +51,7 @@ function shortenPubkey(pubkey: string) {
 }
 
 export default function LighthouseConsole({ defaultAddress }: { defaultAddress: string }) {
-  const [apiUrl, setApiUrl] = useState('http://127.0.0.1:5062')
+  const [apiUrl, setApiUrl] = useState(DEFAULT_KEYMANAGER_URL)
   const [bearerToken, setBearerToken] = useState('')
   const [useServerProxy, setUseServerProxy] = useState(false)
   const [pageOrigin, setPageOrigin] = useState('')
@@ -63,6 +66,7 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
   }
   const [validators, setValidators] = useState<ValidatorFeeState[]>([])
   const [isLoading, setIsLoading] = useState(false)
+  const [checkingAccess, setCheckingAccess] = useState(false)
   const [updatingPubkey, setUpdatingPubkey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
@@ -84,6 +88,28 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
   const cleanTarget = targetAddress.trim()
   const targetValid = isValidEthAddress(cleanTarget)
 
+  const browserHelp = `Open the console directly on the validator machine. In Chrome, open Site settings for ${pageOrigin} and allow Loopback network or Local network access, then reload. Check that the running validator client allows --http-allow-origin ${pageOrigin}.`
+
+  const testBrowserAccess = async () => {
+    setError(null)
+    setStatusMessage(null)
+    setCheckingAccess(true)
+    try {
+      await checkLocalBrowserAccess()
+      setStatusMessage(
+        'This browser can reach Lighthouse on port 5062. No token was sent. Use "Load validators from Lighthouse" to check your token.',
+      )
+    } catch (err) {
+      setError(
+        err instanceof Error && !(err instanceof TypeError) && err.name !== 'TimeoutError'
+          ? err.message
+          : `Browser access failed before authentication. ${browserHelp}`,
+      )
+    } finally {
+      setCheckingAccess(false)
+    }
+  }
+
   const keymanagerFetch = async (
     path: string,
     options?: { method?: 'GET' | 'POST'; body?: unknown },
@@ -100,11 +126,12 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
           token: trimmedToken,
           body: options?.body,
         }),
-      })
+      }).then(checkKeymanagerAuthorization)
     }
 
     return fetch(`${normalizedBaseUrl}${path}`, {
       method,
+      redirect: 'error',
       headers: {
         Authorization: `Bearer ${trimmedToken}`,
         Accept: 'application/json',
@@ -113,7 +140,7 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
       ...(method === 'POST' && options?.body !== undefined
         ? { body: JSON.stringify(options.body) }
         : {}),
-    })
+    }).then(checkKeymanagerAuthorization)
   }
 
   const loadValidators = async () => {
@@ -174,7 +201,7 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
         connectError instanceof Error ? connectError.message : 'Unable to connect to Lighthouse.'
       setError(
         connectError instanceof TypeError && isLocalNode
-          ? `${detail} Check that Lighthouse is running on the same machine as this browser. Add --http-allow-origin ${window.location.origin} to its existing startup command, and allow local network access if your browser prompts. If browser policy still blocks the request, run this app locally as described below.`
+          ? `No readable response from Lighthouse. This does not mean your token is invalid. ${browserHelp}`
           : detail,
       )
     } finally {
@@ -358,7 +385,7 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
         importFailure instanceof Error ? importFailure.message : 'Unable to import keystores.'
       setImportError(
         importFailure instanceof TypeError
-          ? `${detail} Check that Lighthouse is running with --http-allow-origin ${window.location.origin}.`
+          ? `No readable import response. Check the validator list before retrying. ${browserHelp}`
           : detail,
       )
     } finally {
@@ -400,6 +427,7 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
             <input
               id="lh-api-url"
               type="text"
+              disabled={checkingAccess}
               value={apiUrl}
               onChange={(event) => setApiUrl(event.target.value)}
               spellCheck={false}
@@ -498,10 +526,17 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
               validator client directly, without the server proxy. Port 5062 is an API, not a
               login page. Running <code>lighthouse bn</code> on port 5052 does not start it.
             </p>
-            {normalizedBaseUrl === 'http://127.0.0.1:5062' && (
+            {normalizedBaseUrl === DEFAULT_KEYMANAGER_URL && (
               <p>
-                On the validator machine,{' '}
-                <a href="http://127.0.0.1:5062/lighthouse/auth" target="_blank" rel="noreferrer">
+                <button
+                  type="button"
+                  disabled={checkingAccess || isLoading || isImporting}
+                  onClick={() => void testBrowserAccess()}
+                >
+                  {checkingAccess ? 'Checking…' : 'Check browser access without a token'}
+                </button>{' '}
+                or{' '}
+                <a href={`${DEFAULT_KEYMANAGER_URL}/lighthouse/auth`} target="_blank" rel="noreferrer">
                   check the Keymanager token file path
                 </a>
                 . Expect JSON with <code>token_path</code>, not the token itself. If a web page
@@ -521,7 +556,7 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
             <p>
               Allow local network access if prompted by your browser. If the hosted page is still
               blocked, run this app on the Lighthouse machine with{' '}
-              <code>npm run dev -- --port 8080</code>, open{' '}
+              <code>npm run dev -- --hostname 127.0.0.1 --port 8080</code>, open{' '}
               <code>http://localhost:8080</code>, and use{' '}
               <code>--http-allow-origin http://localhost:8080</code>. Do not expose port 5062
               publicly or run the same validator keys in two clients.
@@ -531,7 +566,7 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
 
         <button
           type="submit"
-          disabled={isLoading}
+          disabled={isLoading || checkingAccess}
           style={{
             padding: '0.5rem 0.9rem',
             border: '1px solid #172033',

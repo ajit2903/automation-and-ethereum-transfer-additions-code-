@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  checkKeymanagerAuthorization,
+  checkLocalBrowserAccess,
   isLocalKeymanagerUrl,
   normalizeBearerToken,
   parseKeystoreFile,
@@ -8,6 +10,36 @@ import {
   readImportStatuses,
   readKeystorePublicKeys,
 } from '../app/components/keymanager-connection.mjs'
+
+test('the browser check targets loopback without credentials and rejects dashboard responses', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'http://127.0.0.1:5062/lighthouse/auth')
+    assert.equal(options.credentials, 'omit')
+    assert.equal(options.redirect, 'error')
+    assert.equal(new Headers(options.headers).has('Authorization'), false)
+    return Response.json({ token_path: '/local/api-token.txt' })
+  })
+  await checkLocalBrowserAccess()
+  for (const response of [new Response('<html>'), Response.json({ token_path: ' ' }), Response.json({ data: [] })]) {
+    request.mock.mockImplementationOnce(async () => response)
+    await assert.rejects(checkLocalBrowserAccess(), /Do not enter a token/)
+  }
+  request.mock.mockImplementationOnce(async () => new Response(null, { status: 401 }))
+  await assert.rejects(checkLocalBrowserAccess(), /token-free Lighthouse check returned HTTP 401/)
+})
+
+test('authentication failures do not display a header echoed by the validator client', () => {
+  for (const status of [401, 403]) {
+    const response = Response.json({ message: 'Invalid auth token: Bearer bad-input' }, { status })
+    assert.throws(() => checkKeymanagerAuthorization(response), (error) => {
+      assert.match(error.message, new RegExp(`HTTP ${status}`))
+      assert.doesNotMatch(error.message, /bad-input/)
+      return true
+    })
+  }
+  const missing = new Response(null, { status: 404 })
+  assert.equal(checkKeymanagerAuthorization(missing), missing)
+})
 
 test('distinguishes a real empty keystore list from a web page or unrelated JSON', async () => {
   assert.deepEqual(await readKeystorePublicKeys(Response.json({ data: [] })), [])

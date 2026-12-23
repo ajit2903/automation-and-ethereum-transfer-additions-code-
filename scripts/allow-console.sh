@@ -1,7 +1,7 @@
 #!/bin/bash
 # Lets the hosted console reach a local Lighthouse validator API on port 5062, then checks it.
-# Usage: bash allow-console.sh [console URL]
-# NODE_SCRIPT must be the start script whose `lighthouse vc` command contains `--http-port 5062`.
+# Usage: bash allow-console.sh [--rotate-token] [console URL]
+# Requires the node.sh launcher with run/vc.pid and an idempotent start command.
 set -euo pipefail
 
 NODE="${NODE_SCRIPT:-$HOME/ethereum-mainnet/node.sh}"
@@ -9,91 +9,129 @@ RUN="$(dirname "$NODE")/run"
 TOKEN_FILE="${LIGHTHOUSE_TOKEN_FILE:-$HOME/.lighthouse/mainnet/validators/api-token.txt}"
 API="http://127.0.0.1:5062"
 
+die() {
+  echo "$1" >&2
+  exit 1
+}
+
+local_curl() {
+  curl -q --noproxy '*' --connect-timeout 2 --max-time 5 -sS "$@"
+}
+
+check_client() {
+  [ -r "$RUN/vc.pid" ] || die "Missing $RUN/vc.pid. Check the original validator client with: bash \"$NODE\" status"
+  pid=$(cat "$RUN/vc.pid")
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] && [ "$pid" -gt 1 ] || die "Invalid validator PID."
+  ps -ww -p "$pid" -o command= | grep -Eq '^([^[:space:]]*/)?lighthouse[[:space:]]+(.*[[:space:]])?(vc|validator_client)([[:space:]]|$)' ||
+    die "The recorded PID is not a Lighthouse validator client. Check: bash \"$NODE\" status"
+  [ "$(lsof -nP -t -iTCP:5062 -sTCP:LISTEN)" = "$pid" ] ||
+    die "The recorded validator client is not the sole listener on port 5062. Check: bash \"$NODE\" status"
+  local_curl -f "$API/lighthouse/auth" | perl -MJSON::PP -MCwd=abs_path -0777 -e '
+    my $path = eval { decode_json(<STDIN>)->{token_path} };
+    exit 1 unless $path && -f $ARGV[0] && abs_path($ARGV[0]) eq $path;
+  ' "$TOKEN_FILE" || die "Lighthouse did not confirm the configured token file. Check $API/lighthouse/auth."
+}
+
+rotate=false
+if [ "${1:-}" = "--rotate-token" ]; then
+  rotate=true
+  shift
+fi
 url="${1:-}"
 if [ -z "$url" ]; then
-  read -r -p "Paste the console address from your browser's address bar: " url
+  read -r -p "Paste the trusted dashboard URL (not a wallet, token or port 5062): " url
 fi
-url=${url//[\"\']/}
-origin=$(printf '%s' "$url" | perl -ne 'print lc $1 if m{^\s*(https?://[^/?#\s]+)}i')
-if ! printf '%s' "$origin" | grep -Eq '^https?://[a-z0-9.-]+(:[0-9]+)?$'; then
-  echo "That is not a website address: $url"
-  exit 1
-fi
+origin=$(printf '%s' "$url" | perl -ne '
+  if (m{^\s*["\x27]?(https?://[a-z0-9.-]+(?::\d+)?)(?:[/?#]|["\x27]?\s*$)}i) {
+    my $origin = lc $1;
+    $origin =~ s/:443$// if $origin =~ /^https:/;
+    $origin =~ s/:80$// if $origin =~ /^http:/;
+    print $origin;
+  }')
+[[ "$origin" =~ ^https://[a-z0-9.-]+(:[0-9]+)?$ || "$origin" =~ ^http://(localhost|127\.0\.0\.1)(:[0-9]+)?$ ]] &&
+  [[ "$origin" != *:5062 && "$origin" != *:5052 && "$origin" != https://github.com ]] ||
+  die "Use the HTTPS dashboard URL or http://localhost:8080, not the API or GitHub."
 origins="$origin"
 [ "$origin" = "http://localhost:8080" ] || origins="$origin,http://localhost:8080"
 
-if [ ! -f "$NODE" ]; then
-  echo "Not found: $NODE"
-  exit 1
-fi
-count=$(grep -c -- '--http-port 5062' "$NODE" || true)
-if [ "$count" != 1 ]; then
-  echo "Expected one '--http-port 5062' in $NODE, found $count. Nothing changed:"
-  grep -n -- '5062' "$NODE" || true
-  exit 1
+[ -f "$NODE" ] && [ ! -L "$NODE" ] || die "Expected a regular launcher at $NODE."
+check_client
+if [ "$rotate" = true ]; then
+  [ "$TOKEN_FILE" = "$HOME/.lighthouse/mainnet/validators/api-token.txt" ] &&
+    [ -O "$TOKEN_FILE" ] && [ ! -L "$TOKEN_FILE" ] && [ -w "$(dirname "$TOKEN_FILE")" ] ||
+    die "Automatic rotation requires your own default mainnet api-token.txt file."
 fi
 
-[ -e "$NODE.bak" ] || cp "$NODE" "$NODE.bak"
-previous=$(mktemp)
-cp "$NODE" "$previous"
-ORIGINS="$origins" perl -pi -e \
-  's{--http-port 5062(?: --http-allow-origin(?: [A-Za-z0-9.:/,*-]+)?)?}{--http-port 5062 --http-allow-origin $ENV{ORIGINS}}' \
-  "$NODE"
-if ! bash -n "$NODE"; then
-  cp "$previous" "$NODE"
-  rm -f "$previous"
-  echo "The edit broke $NODE, so it was restored. Nothing else changed."
-  exit 1
-fi
-rm -f "$previous"
-echo "Allowed browser origins: $origins (original saved as $NODE.bak)"
-grep -n -- '--http-allow-origin' "$NODE"
+# Edit only the known launcher layout, never the next option or a different service.
+candidate=$(mktemp "$NODE.XXXXXX")
+trap 'rm -f "$candidate"' EXIT
+cp -p "$NODE" "$candidate"
+ORIGINS="$origins" perl -0777 -pe '
+  my $ports = () = /--http-port\s+5062\b/g;
+  my $flags = () = /--http-allow-origin\b/g;
+  my $line = qr{^([ \t]*--http --http-port 5062)(?: --http-allow-origin(?: (?:https?://[a-zA-Z0-9.:/,*-]+|\*))?)?(?=[ \t]*(?:\\[ \t]*)?$)}m;
+  die "Unsupported node.sh layout. Set --http-allow-origin manually; nothing changed.\n"
+    unless $ports == 1 && $flags <= 1 && /$line/;
+  my $command = substr($_, 0, $-[0]);
+  $command =~ s/\\\n/ /g;
+  die "Cannot identify the validator command. Nothing changed.\n"
+    unless $command =~ /(?:^|\n)[ \t]*[^#\n]*\b(?:vc|validator_client)\b[^\n]*\z/;
+  die "Existing origin flag is on another line. Nothing changed.\n"
+    if $flags && !/^[ \t]*--http --http-port 5062 --http-allow-origin\b/m;
+  s/$line/$1 --http-allow-origin $ENV{ORIGINS}/;
+' "$NODE" > "$candidate"
+bash -n "$candidate" || die "Invalid launcher syntax. Nothing changed."
 
-if [ -f "$RUN/vc.pid" ]; then
-  pid=$(cat "$RUN/vc.pid")
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-    echo "Restarting the validator client (pid $pid); geth and the beacon node keep running..."
-    kill -TERM "$pid"
-    for _ in $(seq 1 90); do
-      kill -0 "$pid" 2>/dev/null || break
-      sleep 2
-    done
-    if kill -0 "$pid" 2>/dev/null; then
-      echo "The validator client did not stop within 3 minutes. Run this script again later."
-      exit 1
-    fi
+if [ "$rotate" = true ] || ! cmp -s "$NODE" "$candidate"; then
+  [ -e "$NODE.bak" ] || cp -p "$NODE" "$NODE.bak"
+  check_client
+  mv "$candidate" "$NODE"
+  echo "Restarting the validator client. Original launcher backup: $NODE.bak"
+  kill -TERM "$pid"
+  for _ in $(seq 1 90); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 2
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    die "Validator client did not stop. Do not start another client."
   fi
-fi
-bash "$NODE" start
-
-echo "Waiting for the validator API on port 5062..."
-for _ in $(seq 1 60); do
-  curl -s -o /dev/null "$API/lighthouse/auth" && break
-  sleep 2
-done
-
-preflight=$(curl -s -o /dev/null -w '%{http_code}' -X OPTIONS \
-  -H "Origin: $origin" \
-  -H 'Access-Control-Request-Method: POST' \
-  -H 'Access-Control-Request-Headers: authorization,content-type' \
-  "$API/eth/v1/keystores" || true)
-if [ "$preflight" = 200 ]; then
-  echo "Browser access from $origin: allowed"
-else
-  echo "Browser access from $origin: blocked (HTTP $preflight). Check: bash $NODE status"
+  if [ "$rotate" = true ]; then
+    # Lighthouse generates a new token on startup only if the old file is absent.
+    mv "$TOKEN_FILE" "$TOKEN_FILE.revoked.$(date +%s)"
+  fi
+  bash "$NODE" start
+  echo "Waiting for the validator API on port 5062..."
+  ready=false
+  for _ in $(seq 1 60); do
+    if local_curl -f -o /dev/null "$API/lighthouse/auth" 2>/dev/null; then
+      ready=true
+      break
+    fi
+    sleep 2
+  done
+  [ "$ready" = true ] || die "Validator API did not start. Check: bash \"$NODE\" status"
+  check_client
 fi
 
-if [ ! -r "$TOKEN_FILE" ]; then
-  echo "Token file not found: $TOKEN_FILE"
-  exit 1
-fi
-response=$(printf 'Authorization: Bearer %s\n' "$(tr -d '[:space:]' < "$TOKEN_FILE")" |
-  curl -s -w '\n%{http_code}' -H @- "$API/eth/v1/keystores" || true)
-status=$(printf '%s\n' "$response" | tail -n 1)
-if [ "$status" = 200 ]; then
-  loaded=$(printf '%s' "$response" | perl -ne '$n += () = /"validating_pubkey"/g; END { print $n + 0 }')
-  echo "Bearer token: works. Validators loaded in this client: $loaded"
-  echo "In the console use $API and paste only the text inside $TOKEN_FILE (no 'Bearer')."
-else
-  echo "Bearer token check failed (HTTP $status)."
-fi
+echo "Checking the dashboard's GET request from $origin..."
+headers=$(local_curl -f -D - -o /dev/null -X OPTIONS -H "Origin: $origin" \
+  -H 'Access-Control-Request-Method: GET' -H 'Access-Control-Request-Headers: authorization' \
+  "$API/eth/v1/keystores" | tr -d '\r') || die "Lighthouse did not allow the browser preflight for $origin."
+printf '%s\n' "$headers" | grep -Fixq "access-control-allow-origin: $origin" &&
+  printf '%s\n' "$headers" | grep -Eiq '^access-control-allow-headers:([[:space:]]*[^,]+,)*[[:space:]]*authorization[[:space:]]*(,|$)' &&
+  printf '%s\n' "$headers" | grep -Eiq '^access-control-allow-methods:([[:space:]]*[^,]+,)*[[:space:]]*GET[[:space:]]*(,|$)' ||
+  die "Lighthouse did not allow the origin, GET method and Authorization header."
+
+[ -s "$TOKEN_FILE" ] && [ -r "$TOKEN_FILE" ] || die "Cannot read the Lighthouse token file."
+printf 'Authorization: Bearer %s\n' "$(tr -d '[:space:]' < "$TOKEN_FILE")" |
+  local_curl -H @- -H "Origin: $origin" -w '\n%{http_code}' "$API/eth/v1/keystores" |
+  perl -MJSON::PP -0777 -e '
+    my $body = <STDIN>;
+    $body =~ s/\n(\d{3})\z// or die "No HTTP status from Lighthouse.\n";
+    die "Lighthouse request failed (HTTP $1). Do not share your token.\n" unless $1 eq "200";
+    my $json = eval { decode_json($body) };
+    die "Invalid Lighthouse keystore response.\n" unless ref $json eq "HASH" && ref $json->{data} eq "ARRAY";
+    print "Token accepted. Local keystores: ", scalar @{$json->{data}}, "\n";
+  '
+echo "Lighthouse allows $origin. In Chrome, allow Loopback network or Local network access for that site and reload."
+echo "Use $API in the console. Keep your token private."
