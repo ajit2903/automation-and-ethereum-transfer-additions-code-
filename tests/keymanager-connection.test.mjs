@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   isLocalKeymanagerUrl,
+  normalizeBearerToken,
   parseKeystoreFile,
   parseSlashingProtectionFile,
   readImportStatuses,
@@ -134,5 +135,11 @@ test('reads one Keymanager import status per keystore', async () => {
   ])
   for (const body of [{ data: [{ status: 'imported' }] }, { data: [{ status: 'ok' }, { status: 'ok' }] }]) {
     await assert.rejects(readImportStatuses(Response.json(body), 2), /did not return a keystore import result/)
+  }
+})
+
+test('sends the token once when it is pasted with a Bearer prefix', () => {
+  for (const pasted of ['abc123', ' abc123\n', 'Bearer abc123', 'bearer  abc123 ']) {
+    assert.equal(normalizeBearerToken(pasted), 'abc123', pasted)
   }
 })

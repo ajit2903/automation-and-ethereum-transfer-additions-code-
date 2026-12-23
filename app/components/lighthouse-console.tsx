@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   isLocalKeymanagerUrl,
+  normalizeBearerToken,
   parseKeystoreFile,
   parseSlashingProtectionFile,
   readImportStatuses,
@@ -79,7 +80,7 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
   const normalizedBaseUrl = apiUrl.trim().replace(/\/+$/, '')
   const isLocalNode = isLocalKeymanagerUrl(normalizedBaseUrl)
   const proxyEnabled = useServerProxy && !isLocalNode
-  const trimmedToken = bearerToken.trim()
+  const trimmedToken = normalizeBearerToken(bearerToken)
   const cleanTarget = targetAddress.trim()
   const targetValid = isValidEthAddress(cleanTarget)
 

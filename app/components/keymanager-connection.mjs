@@ -37,6 +37,14 @@ export function isLocalKeymanagerUrl(baseUrl) {
   )
 }
 
+/**
+ * Accepts the raw api-token.txt value, also when pasted with a "Bearer " prefix.
+ * @param {string} value
+ */
+export function normalizeBearerToken(value) {
+  return value.trim().replace(/^Bearer\s+/i, '')
+}
+
 /** @param {unknown} value */
 export function isValidatorPublicKey(value) {
   return typeof value === 'string' && /^0x[0-9a-fA-F]{96}$/.test(value)
