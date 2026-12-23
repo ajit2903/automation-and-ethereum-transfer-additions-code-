@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { isLocalKeymanagerUrl } from './keymanager-connection.mjs'
+import { isLocalKeymanagerUrl, readKeystorePublicKeys } from './keymanager-connection.mjs'
 
 type ValidatorFeeState = {
   pubkey: string
@@ -81,6 +81,7 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
     event.preventDefault()
     setError(null)
     setStatusMessage(null)
+    setValidators([])
 
     if (!normalizedBaseUrl || !trimmedToken) {
       setError('Enter your Lighthouse Keymanager API URL and bearer token first.')
@@ -98,20 +99,9 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
         )
       }
 
-      const json = (await response.json()) as {
-        data?: Array<{ validating_pubkey?: unknown }>
-      }
-
-      const pubkeys = Array.isArray(json.data)
-        ? json.data
-            .map((item) =>
-              typeof item?.validating_pubkey === 'string' ? item.validating_pubkey : null,
-            )
-            .filter((pk): pk is string => pk !== null)
-        : []
+      const pubkeys = await readKeystorePublicKeys(response)
 
       if (pubkeys.length === 0) {
-        setValidators([])
         setStatusMessage(
           'Connected to Lighthouse, but this client has no validator keystores. On-chain validator lookups and deposit_data files do not import signing keys.',
         )
@@ -326,10 +316,21 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
         {isLocalNode && (
           <div style={{ marginBottom: '0.75rem', color: '#526078', fontSize: '0.85rem' }}>
             <p>
-              Local node detected: requests go directly from this browser to Lighthouse, never
-              through the Vercel proxy. Use a browser on the machine running Lighthouse (or with
-              access to its private network).
+              This is a local address, not a confirmed connection. Your browser contacts the
+              validator client directly, without the server proxy. Port 5062 is an API, not a
+              login page. Running <code>lighthouse bn</code> on port 5052 does not start it.
             </p>
+            {normalizedBaseUrl === 'http://127.0.0.1:5062' && (
+              <p>
+                On the validator machine,{' '}
+                <a href="http://127.0.0.1:5062/lighthouse/auth" target="_blank" rel="noreferrer">
+                  check the Keymanager token file path
+                </a>
+                . Expect JSON with <code>token_path</code>, not the token itself. If a web page
+                opens instead, do not enter a token. If there is no connection, check the
+                original validator client and its data directory before starting another client.
+              </p>
+            )}
             <p>
               Keep your existing validator data directory and beacon node settings. If CORS blocks
               the connection, restart that same client with these additional flags:

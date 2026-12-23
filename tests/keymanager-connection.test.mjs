@@ -1,6 +1,31 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isLocalKeymanagerUrl } from '../app/components/keymanager-connection.mjs'
+import {
+  isLocalKeymanagerUrl,
+  readKeystorePublicKeys,
+} from '../app/components/keymanager-connection.mjs'
+
+test('distinguishes a real empty keystore list from a web page or unrelated JSON', async () => {
+  assert.deepEqual(await readKeystorePublicKeys(Response.json({ data: [] })), [])
+  const html = '<!DOCTYPE html><title>Send ETH</title>'
+  for (const response of [
+    new Response(html, { headers: { 'Content-Type': 'text/html' } }),
+    new Response('1:"$Sreact.fragment"', { headers: { 'Content-Type': 'text/x-component' } }),
+    new Response(`--part\r\nContent-Type: text/html\r\n\r\n${html}\r\n--part--`),
+    Response.json({ raw: html }),
+    Response.json({ data: { is_syncing: false } }),
+    Response.json({ data: [{}] }),
+    Response.json({ data: [{ validating_pubkey: '0xabcd' }] }),
+  ]) {
+    await assert.rejects(readKeystorePublicKeys(response), /Expected a Lighthouse Keymanager/)
+  }
+})
+
+test('returns the validator public keys from a Keymanager response', async () => {
+  const key = `0x${'ab'.repeat(48)}`
+  const response = Response.json({ data: [{ validating_pubkey: key, readonly: false }] })
+  assert.deepEqual(await readKeystorePublicKeys(response), [key])
+})
 
 test('keeps localhost and equivalent loopback URLs out of the server proxy', () => {
   for (const url of [

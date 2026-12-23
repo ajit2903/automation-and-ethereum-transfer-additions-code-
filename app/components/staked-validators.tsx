@@ -233,7 +233,7 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
 
   const batchBlsCommand =
     unlockedValidators.length > 0
-      ? `./deposit generate-bls-to-execution-change \\\n  --chain=mainnet \\\n  --validator_start_index=${cleanMnemonicStart} \\\n  --validator_indices=${unlockedValidators.map((v) => v.index).join(',')} \\\n  --bls_withdrawal_credentials_list=${unlockedValidators.map((v) => v.withdrawalCredentials).join(',')} \\\n  --execution_address=${liveAddress}`
+      ? `./deposit generate-bls-to-execution-change \\\n  --chain=mainnet \\\n  --validator_start_index=${cleanMnemonicStart} \\\n  --validator_indices=${unlockedValidators.map((v) => v.index).join(',')} \\\n  --bls_withdrawal_credentials_list=${unlockedValidators.map((v) => v.withdrawalCredentials).join(',')} \\\n  --withdrawal_address=${liveAddress}`
       : null
 
   const handleCopyCommand = async () => {
@@ -546,6 +546,19 @@ export default function StakedValidators({ liveAddress }: { liveAddress: string 
               >
                 <code>{batchBlsCommand}</code>
               </pre>
+              <p style={{ margin: '0.45rem 0 0', color: '#526078', fontSize: '0.8rem' }}>
+                Run offline with{' '}
+                <a
+                  href="https://github.com/ethstaker/ethstaker-deposit-cli/releases/latest"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  ethstaker-deposit-cli
+                </a>
+                . It asks for the original mnemonic that created these validators and refuses if it
+                does not match. Loading validators here does not prove ownership or import keys. The
+                withdrawal address can be set only once.
+              </p>
             </div>
           )}
 

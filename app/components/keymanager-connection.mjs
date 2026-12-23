@@ -36,3 +36,30 @@ export function isLocalKeymanagerUrl(baseUrl) {
     (/^(fc|fd|fe[89ab])/.test(hostname) && hostname.includes(':'))
   )
 }
+
+/** @param {unknown} value */
+export function isValidatorPublicKey(value) {
+  return typeof value === 'string' && /^0x[0-9a-fA-F]{96}$/.test(value)
+}
+
+/**
+ * @param {Response} response
+ * @returns {Promise<string[]>}
+ */
+export async function readKeystorePublicKeys(response) {
+  const invalidResponse = new Error(
+    'Expected a Lighthouse Keymanager keystore list. Use the validator client URL (normally http://127.0.0.1:5062), not the dashboard, /deposit or the beacon node.',
+  )
+  let payload
+  try {
+    payload = await response.json()
+  } catch (error) {
+    if (error instanceof SyntaxError) throw invalidResponse
+    throw error
+  }
+  if (!Array.isArray(payload?.data)) throw invalidResponse
+  return payload.data.map((item) => {
+    if (!isValidatorPublicKey(item?.validating_pubkey)) throw invalidResponse
+    return item.validating_pubkey
+  })
+}
