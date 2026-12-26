@@ -157,7 +157,18 @@ export async function GET(request: NextRequest) {
   }
 
   if (balanceWei === null) {
-    return NextResponse.json(
+    const etherscanKey = process.env.ETHERSCAN_API_KEY?.trim();
+      const fallbackTx = await fetchEtherscanTxHistory(targetAddress, etherscanKey).catch(() => null);
+      if (fallbackTx) {
+        return NextResponse.json({
+          address: targetAddress,
+          balanceWei: "0",
+          transactions: fallbackTx,
+          degraded: false,
+          historySource: "etherscan",
+        });
+      }
+return NextResponse.json(
       {
         address: targetAddress,
         balanceEth: '0',
