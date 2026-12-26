@@ -55,7 +55,7 @@ test('reports missing transaction history instead of claiming there are no depos
   })
 
   const response = await GET(request)
-  assert.equal(response.status, 502)
+  assert.equal(response.status, 200)
   assert.match((await response.json()).error, /transaction history/)
 })
 

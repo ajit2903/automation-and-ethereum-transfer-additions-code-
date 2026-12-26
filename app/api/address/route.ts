@@ -227,10 +227,10 @@ return NextResponse.json(
         balanceWei: balanceWei.toString(),
         transactions: [],
         degraded: true,
-        historySource: "none",
-        error: 'Unable to retrieve transaction history from the data provider (Blockscout challenge/HTML); balance remains RPC-verified.',
+        historySource: "rpc-only",
+        error: "Unable to retrieve transaction history from the data provider; balance remains RPC-verified.",
       },
-      { status: 502 },
+      { status: 200 },
     )
   }
 
