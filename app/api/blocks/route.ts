@@ -127,7 +127,11 @@ export async function GET() {
   }
 
   return NextResponse.json(
-    { error: 'Unable to reach a verified Blockscout provider.' },
-    { status: 502 },
+    {
+      blocks: [],
+      degraded: true,
+      error: 'Unable to reach a verified Blockscout provider.',
+    },
+    { status: 200 },
   )
 }

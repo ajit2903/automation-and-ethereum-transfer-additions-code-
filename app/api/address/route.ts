@@ -148,8 +148,15 @@ export async function GET(request: NextRequest) {
 
   if (balanceWei === null) {
     return NextResponse.json(
-      { error: 'Unable to retrieve a verified Ethereum balance from the data providers. Please retry.' },
-      { status: 502 },
+      {
+        address: targetAddress,
+        balanceEth: '0',
+        balanceWei: '0',
+        transactions: [],
+        degraded: true,
+        error: 'Unable to retrieve a verified Ethereum balance from the data providers. Please retry.',
+      },
+      { status: 200 },
     )
   }
 
@@ -159,8 +166,14 @@ export async function GET(request: NextRequest) {
     !Array.isArray((txJson as { items?: unknown }).items)
   ) {
     return NextResponse.json(
-      { error: 'Unable to retrieve transaction history from the data provider. Please retry.' },
-      { status: 502 },
+      {
+        address: targetAddress,
+        balanceWei: balanceWei.toString(),
+        transactions: [],
+        degraded: true,
+        error: 'Unable to retrieve transaction history from the data provider. Please retry.',
+      },
+      { status: 200 },
     )
   }
 
