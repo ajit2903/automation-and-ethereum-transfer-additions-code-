@@ -94,6 +94,16 @@ async function fetchRpcBalanceWei(address: string): Promise<string | null> {
   return null
 }
 
+async function fetchEtherscanTxHistory(address: string, apiKey?: string) {
+  if (!apiKey) return null;
+  const url = `https://api.etherscan.io/v2/api?chainid=1&module=account&action=txlist&address=${address}&startblock=0&endblock=99999999&sort=desc&apikey=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+  if (!res.ok) return null;
+  const data = await res.json();
+  if (data?.status !== "1" || !Array.isArray(data?.result)) return null;
+  return data.result;
+}
+
 export async function GET(request: NextRequest) {
   const requested = request.nextUrl.searchParams.get('address')?.trim() ?? ''
   if (requested && !isValidEthAddress(requested)) {
@@ -113,8 +123,8 @@ export async function GET(request: NextRequest) {
     const base = `${baseApi}/addresses/${targetAddress}`
     const [candidateAddr, candidateTx, candidateInternal, candidateWd] = await Promise.all([
       fetchJsonWithTimeout(base, 5500),
-      fetchJsonWithTimeout(`${base}/transactions`, 6500),
-      fetchJsonWithTimeout(`${base}/internal-transactions`, 4000),
+      fetchJsonWithTimeout(`${base}/transactions`, 10000),
+      fetchJsonWithTimeout(`${base}/internal-transactions`, 7000),
       fetchJsonWithTimeout(`${base}/withdrawals`, 4500),
     ])
 
@@ -154,6 +164,7 @@ export async function GET(request: NextRequest) {
         balanceWei: '0',
         transactions: [],
         degraded: true,
+        historySource: "none",
         error: 'Unable to retrieve a verified Ethereum balance from the data providers. Please retry.',
       },
       { status: 200 },
@@ -171,6 +182,7 @@ export async function GET(request: NextRequest) {
         balanceWei: balanceWei.toString(),
         transactions: [],
         degraded: true,
+        historySource: "none",
         error: 'Unable to retrieve transaction history from the data provider. Please retry.',
       },
       { status: 200 },
