@@ -70,45 +70,79 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const response = await fetch(
-      `https://ethereum-beacon-api.publicnode.com/eth/v1/beacon/states/head/validators?${params.toString()}`,
-      {
-        cache: 'no-store',
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'eth-validator-console/1.0',
-        },
-        signal: AbortSignal.timeout(8000),
-      },
-    )
+    if (ids.length === 0) {
 
-    if (!response.ok) {
-      return NextResponse.json(
-        { error: `Beacon API returned HTTP ${response.status}.` },
-        { status: 502 },
-      )
+      return NextResponse.json({ validators: [] }, { status: 200 })
+
     }
 
-    const json = (await response.json()) as { data?: unknown }
-    const entries = Array.isArray(json.data) ? (json.data as RawBeaconValidatorEntry[]) : []
 
-    const validators = entries.map((entry) => {
-      const credentials =
-        typeof entry.validator?.withdrawal_credentials === 'string'
-          ? entry.validator.withdrawal_credentials
-          : null
+    const beaconBases = [
 
-      return {
-        index: typeof entry.index === 'string' ? entry.index : String(entry.index ?? ''),
-        pubkey: typeof entry.validator?.pubkey === 'string' ? entry.validator.pubkey : '',
-        status: typeof entry.status === 'string' ? entry.status : 'unknown',
-        balanceEth: formatGweiToEth(entry.balance),
-        effectiveBalanceEth: formatGweiToEth(entry.validator?.effective_balance),
-        slashed: entry.validator?.slashed === true,
-        withdrawalCredentials: credentials,
-        withdrawalAddress: extractWithdrawalAddress(credentials),
+      process.env.BEACON_API_URL?.trim(),
+
+      process.env.CHAINSTACK_BEACON_URL?.trim(),
+
+      'https://ethereum-mainnet.core.chainstack.com/beacon/299101dc807dc58c32b450897e22b372',
+
+      'https://ethereum-beacon-api.publicnode.com',
+
+    ]
+
+      .filter((v): v is string => Boolean(v))
+
+      .map((u) => u.replace(/\/+$/, ''))
+
+
+    let response: Response | null = null
+
+    let lastError: unknown = null
+
+
+    for (const base of Array.from(new Set(beaconBases))) {
+
+      try {
+
+        const candidate = await fetch(
+
+          `${base}/eth/v1/beacon/states/head/validators?${params.toString()}`,
+
+          {
+
+            headers: { accept: 'application/json' },
+
+            cache: 'no-store',
+
+            signal: AbortSignal.timeout(6000),
+
+          }
+
+        )
+
+        if (candidate.ok) {
+
+          response = candidate
+
+          break
+
+        }
+
+        lastError = new Error(`Beacon HTTP ${candidate.status} from ${base}`)
+
+      } catch (err) {
+
+        lastError = err
+
       }
-    })
+
+    }
+
+
+    if (!response) {
+
+      throw lastError ?? new Error('All Beacon endpoints failed')
+
+    }
 
     return NextResponse.json({ validators }, { status: 200 })
   } catch (error) {
@@ -116,6 +150,6 @@ export async function GET(request: NextRequest) {
       error instanceof Error
         ? `Unable to reach Beacon API: ${error.message}`
         : 'Unable to reach Beacon API.'
-    return NextResponse.json({ error: message }, { status: 502 })
+    return NextResponse.json({ validators: [], degraded: true, error: message }, { status: 200 })
   }
 }
