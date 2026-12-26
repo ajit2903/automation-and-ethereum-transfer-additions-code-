@@ -104,6 +104,27 @@ async function fetchEtherscanTxHistory(address: string, apiKey?: string) {
   return data.result;
 }
 
+
+async function fetchEtherscanV2History(address: string, apiKey?: string) {
+  const key = (apiKey || process.env.ETHERSCAN_API_KEY || "").trim();
+  const keyParam = key ? `&apikey=${encodeURIComponent(key)}` : "";
+  const url = `https://api.etherscan.io/v2/api?chainid=1&module=account&action=txlist&address=${encodeURIComponent(address)}&startblock=0&endblock=99999999&page=1&offset=25&sort=desc${keyParam}`;
+  try {
+    const res = await fetch(url, { cache: "no-store" });
+    const text = await res.text();
+    const data = JSON.parse(text);
+    if (data?.status === "1" && Array.isArray(data?.result)) {
+      return data.result;
+    }
+    if (data?.status === "0" && String(data?.message || "").toLowerCase().includes("no transactions")) {
+      return [];
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(request: NextRequest) {
   const requested = request.nextUrl.searchParams.get('address')?.trim() ?? ''
   if (requested && !isValidEthAddress(requested)) {
@@ -187,7 +208,20 @@ return NextResponse.json(
     txJson === null ||
     !Array.isArray((txJson as { items?: unknown }).items)
   ) {
-    return NextResponse.json(
+        const etherscanTxs = await fetchEtherscanV2History(targetAddress);
+    if (Array.isArray(etherscanTxs)) {
+      return NextResponse.json(
+        {
+          address: targetAddress,
+          balanceWei: balanceWei.toString(),
+          transactions: etherscanTxs,
+          degraded: false,
+          historySource: "etherscan-v2",
+        },
+        { status: 200 },
+      );
+    }
+return NextResponse.json(
       {
         address: targetAddress,
         balanceWei: balanceWei.toString(),
