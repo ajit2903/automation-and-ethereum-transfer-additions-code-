@@ -1,11 +1,44 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import Link from "next/link"
 
 const ADDRESS = "0x9B7625Eb97AC328BAAcBbabCBCB14bcc7f06479C"
 
 export default function DepositPage() {
+  const [balanceWei, setBalanceWei] = useState<string>("0")
+  const [lastChecked, setLastChecked] = useState<string>("")
+  const [pollError, setPollError] = useState<string>("")
+
+  useEffect(() => {
+    let active = true
+
+    const pollBalance = async () => {
+      try {
+        const res = await fetch(`/api/address?address=${encodeURIComponent(ADDRESS)}`, {
+          cache: "no-store",
+        })
+        const data = await res.json()
+        if (!active) return
+        if (typeof data?.balanceWei === "string") {
+          setBalanceWei(data.balanceWei)
+        }
+        setLastChecked(new Date().toLocaleTimeString())
+        setPollError("")
+      } catch {
+        if (active) setPollError("Balance check failed; retrying...")
+      }
+    }
+
+    pollBalance()
+    const id = window.setInterval(pollBalance, 15000)
+    return () => {
+      active = false
+      window.clearInterval(id)
+    }
+  }, [])
+
+  const balanceEth = (Number(BigInt(balanceWei || "0")) / 1e18).toFixed(6)
   const [copied, setCopied] = useState(false)
 
   async function copyAddress() {
@@ -41,6 +74,11 @@ export default function DepositPage() {
       </ul>
       <p>This page displays the receiving address. It does not automatically verify client payments.</p>
       <Link href="/">Back to dashboard</Link>
-    </main>
+          <div className="mt-4 rounded border p-3 text-sm">
+        <div>Live balance: <strong>{balanceEth} ETH</strong> ({balanceWei} wei)</div>
+        <div className="text-xs opacity-75">Polling every 15s{lastChecked ? ` · Last checked ${lastChecked}` : ""}</div>
+        {pollError ? <div className="text-xs text-red-500">{pollError}</div> : null}
+      </div>
+</main>
   )
 }
