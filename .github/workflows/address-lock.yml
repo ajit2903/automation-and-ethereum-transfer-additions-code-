@@ -7,7 +7,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Reject retired Chainstack key
         run: |
-          if grep -rn --exclude-dir={node_modules,.git,.next} "35b04b025b0a370dc9b9a0536a32e085" app lib src 2>/dev/null; then
+          if grep -rn --exclude-dir={node_modules,.git,.next} "299101dc807dc58c32b450897e22b372" app lib src 2>/dev/null; then
             echo "Retired Chainstack key detected"
             exit 1
           fi
