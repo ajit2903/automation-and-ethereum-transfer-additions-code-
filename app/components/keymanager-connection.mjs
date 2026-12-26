@@ -45,6 +45,42 @@ export function normalizeBearerToken(value) {
   return value.trim().replace(/^Bearer\s+/i, '')
 }
 
+export const DEFAULT_KEYMANAGER_URL = 'http://127.0.0.1:5062'
+
+// This request triggers browser network permissions without sending a token.
+export async function checkLocalBrowserAccess() {
+  const response = await fetch(`${DEFAULT_KEYMANAGER_URL}/lighthouse/auth`, {
+    cache: 'no-store',
+    credentials: 'omit',
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
+  })
+  if (!response.ok) {
+    throw new Error(`The token-free Lighthouse check returned HTTP ${response.status}. Check the validator API on port 5062.`)
+  }
+  const unexpected = new Error('Port 5062 did not return a Lighthouse token path. Do not enter a token.')
+  let data
+  try {
+    data = await response.json()
+  } catch (error) {
+    if (error instanceof SyntaxError) throw unexpected
+    throw error
+  }
+  if (typeof data?.token_path !== 'string' || !data.token_path.trim()) throw unexpected
+}
+
+/** @param {Response} response */
+export function checkKeymanagerAuthorization(response) {
+  // Lighthouse can echo the entire Authorization header in its error body.
+  if (response.status === 401) {
+    throw new Error('HTTP 401: Lighthouse did not receive authorization. Enter the API token in the token box, not in the URL.')
+  }
+  if (response.status === 403) {
+    throw new Error('HTTP 403: Lighthouse denied access. Check the allowed origin and use the current token from this validator client.')
+  }
+  return response
+}
+
 /** @param {unknown} value */
 export function isValidatorPublicKey(value) {
   return typeof value === 'string' && /^0x[0-9a-fA-F]{96}$/.test(value)
