@@ -9,6 +9,26 @@ export default function DepositPage() {
   const [balanceWei, setBalanceWei] = useState<string>("0")
   const [lastChecked, setLastChecked] = useState<string>("")
   const [pollError, setPollError] = useState<string>("")
+  const [refreshing, setRefreshing] = useState<boolean>(false)
+
+  const fetchBalanceOnce = async () => {
+    setRefreshing(true)
+    try {
+      const res = await fetch(`/api/address?address=${encodeURIComponent(ADDRESS)}`, {
+        cache: "no-store",
+      })
+      const data = await res.json()
+      if (typeof data?.balanceWei === "string") {
+        setBalanceWei(data.balanceWei)
+      }
+      setLastChecked(new Date().toLocaleTimeString())
+      setPollError("")
+    } catch {
+      setPollError("Balance check failed; retrying...")
+    } finally {
+      setRefreshing(false)
+    }
+  }
 
   useEffect(() => {
     let active = true
@@ -76,6 +96,14 @@ export default function DepositPage() {
       <Link href="/">Back to dashboard</Link>
           <div className="mt-4 rounded border p-3 text-sm">
         <div>Live balance: <strong>{balanceEth} ETH</strong> ({balanceWei} wei)</div>
+        <button
+          type="button"
+          onClick={() => void fetchBalanceOnce()}
+          disabled={refreshing}
+          className="mt-2 rounded border px-3 py-1 text-xs font-medium disabled:opacity-50"
+        >
+          {refreshing ? "Refreshing..." : "Refresh now"}
+        </button>
         <div className="text-xs opacity-75">Polling every 15s{lastChecked ? ` · Last checked ${lastChecked}` : ""}</div>
         {pollError ? <div className="text-xs text-red-500">{pollError}</div> : null}
       </div>
