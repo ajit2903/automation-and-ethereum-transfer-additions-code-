@@ -809,6 +809,9 @@ export default function AddressActivity({ address }: { address: string }) {
             cursor: isRefreshing ? 'wait' : 'pointer',
             fontSize: '0.85rem',
             touchAction: 'manipulation',
+            minWidth: '148px',
+            whiteSpace: 'nowrap',
+            flexShrink: 0,
           }}
         >
           {isRefreshing ? 'Checking…' : 'Check deposits now'}
