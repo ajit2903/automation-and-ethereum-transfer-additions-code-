@@ -84,6 +84,37 @@ function normalizeBlock(item: unknown) {
   }
 }
 
+async function fetchRpcHeadBlock() {
+  const rpcUrl =
+    process.env.CHAINSTACK_RPC_URL?.trim() ||
+    process.env.ETH_RPC_URL?.trim() ||
+    "https://ethereum-mainnet.core.chainstack.com/299101dc807dc58c32b450897e22b372"
+
+  const res = await fetch(rpcUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "eth_getBlockByNumber",
+      params: ["latest", false],
+    }),
+    cache: "no-store",
+  })
+  if (!res.ok) return null
+  const json = await res.json()
+  const b = json?.result
+  if (!b?.number) return null
+  return [
+    {
+      number: parseInt(b.number, 16),
+      hash: b.hash,
+      timestamp: parseInt(b.timestamp || "0x0", 16),
+      source: "chainstack-rpc",
+    },
+  ]
+}
+
 export async function GET() {
   const endpoints = [
     'https://eth.blockscout.com/api/v2/blocks?type=block',
@@ -124,6 +155,15 @@ export async function GET() {
     } catch {
       // Try the next Blockscout-compatible provider.
     }
+  }
+
+  try {
+    const rpcBlocks = await fetchRpcHeadBlock()
+    if (rpcBlocks && rpcBlocks.length > 0) {
+      return NextResponse.json({ blocks: rpcBlocks, source: "chainstack-rpc" }, { status: 200 })
+    }
+  } catch {
+    // Fall through to degraded response
   }
 
   return NextResponse.json(
