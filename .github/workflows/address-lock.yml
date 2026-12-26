@@ -1,0 +1,13 @@
+name: Address & Key Lock
+on: [pull_request, push]
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reject retired Chainstack key
+        run: |
+          if grep -rn --exclude-dir={node_modules,.git,.next} "35b04b025b0a370dc9b9a0536a32e085" app lib src 2>/dev/null; then
+            echo "Retired Chainstack key detected"
+            exit 1
+          fi
