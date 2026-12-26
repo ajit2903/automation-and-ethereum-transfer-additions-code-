@@ -15,7 +15,7 @@ const javascript = ts.transpileModule(source, {
   )
 const { GET } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`)
 
-const address = '0x9B7625Eb97AC328BAAcBbabCBCB14bcc7f06479C'
+const address = '0x06EE840642a33367ee59fCA237F270d5119d1356'
 const addressUrl = `https://eth.blockscout.com/api/v2/addresses/${address}`
 const request = {
   nextUrl: new URL(`http://localhost/api/address?address=${address}`),

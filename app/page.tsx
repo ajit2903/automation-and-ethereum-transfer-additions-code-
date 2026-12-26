@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import OperatorConsole from './components/operator-console'
 
-const suppliedWithdrawalAddress = '0x9B7625Eb97AC328BAAcBbabCBCB14bcc7f06479C'
+const suppliedWithdrawalAddress = '0x06EE840642a33367ee59fCA237F270d5119d1356'
 
 export default function Home() {
   return (

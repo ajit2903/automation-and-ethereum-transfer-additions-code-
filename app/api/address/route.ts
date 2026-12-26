@@ -3,7 +3,7 @@ import { formatWeiToEth, parseWeiAmount } from '../../eth-amount.mjs'
 
 export const dynamic = 'force-dynamic'
 
-const DEFAULT_ADDRESS = '0x9B7625Eb97AC328BAAcBbabCBCB14bcc7f06479C'
+const DEFAULT_ADDRESS = '0x06EE840642a33367ee59fCA237F270d5119d1356'
 const RPC_BALANCE_ENDPOINTS = [
   'https://ethereum-rpc.publicnode.com',
   'https://eth.llamarpc.com',
