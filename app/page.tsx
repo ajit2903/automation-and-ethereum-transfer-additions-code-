@@ -67,8 +67,11 @@ export default function Home() {
             >
               Lighthouse CLI
             </a>
-            . Never paste seed phrases or private keys into any website; previously confirmed blocks
-            and existing <code>0x01</code> withdrawal credentials cannot be rerouted.
+            . Mainnet uses canonical deposit contract{' '}
+            <code>0x00000000219ab540356cBB839Cbe05303d7705Fa</code> (override via{' '}
+            <code>DEPOSIT_CONTRACT_ADDRESS</code> only for non-mainnet/custom setups). Never paste
+            seed phrases or private keys into any website; previously confirmed blocks and existing{' '}
+            <code>0x01</code> withdrawal credentials cannot be rerouted.
           </li>
         </ul>
       </section>
