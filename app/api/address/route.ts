@@ -178,7 +178,7 @@ return NextResponse.json(
         historySource: "rpc-only",
         error: 'Unable to retrieve a verified Ethereum balance from the data providers. Please retry.',
       },
-      { status: 200 },
+      { status: 502 },
     )
   }
 
@@ -194,9 +194,9 @@ return NextResponse.json(
         transactions: [],
         degraded: true,
         historySource: "none",
-        error: 'Transaction history provider blocked or unavailable (Blockscout challenge/HTML); balance remains RPC-verified.',
+        error: 'Unable to retrieve transaction history from the data provider (Blockscout challenge/HTML); balance remains RPC-verified.',
       },
-      { status: 200 },
+      { status: 502 },
     )
   }
 
