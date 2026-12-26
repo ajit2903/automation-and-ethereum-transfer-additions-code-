@@ -194,7 +194,7 @@ return NextResponse.json(
         transactions: [],
         degraded: true,
         historySource: "none",
-        error: 'Unable to retrieve transaction history from the data provider. Please retry.',
+        error: 'Transaction history provider blocked or unavailable (Blockscout challenge/HTML); balance remains RPC-verified.',
       },
       { status: 200 },
     )
