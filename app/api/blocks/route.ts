@@ -2,129 +2,145 @@ import { NextResponse } from 'next/server'
 
 export const dynamic = 'force-dynamic'
 
-type BlockscoutMiner = {
-  hash?: unknown
-  name?: unknown
-  ens_domain_name?: unknown
-}
+const RPC_URLS = [
+  process.env.ETHEREUM_RPC_URL,
+  process.env.ETH_RPC_URL,
+  process.env.CHAINSTACK_RPC_URL,
+  process.env.EXT_PUBLIC_ETH_RPC_URL,
+  'https://ethereum-rpc.publicnode.com',
+  'https://cloudflare-eth.com',
+].filter((url): url is string => typeof url === 'string' && /^https?:\/\//i.test(url))
 
-type BlockscoutItem = {
-  height?: unknown
+const BLOCK_COUNT = 10
+
+type RpcBlock = {
+  number?: unknown
   hash?: unknown
   timestamp?: unknown
-  tx_count?: unknown
-  transactions_count?: unknown
-  gas_used?: unknown
-  gas_limit?: unknown
-  base_fee_per_gas?: unknown
+  transactions?: unknown
+  gasUsed?: unknown
+  gasLimit?: unknown
+  baseFeePerGas?: unknown
   miner?: unknown
 }
 
-function toStringOrNull(value: unknown): string | null {
-  return typeof value === 'string' ? value : null
+function hexQuantity(value: unknown): bigint | null {
+  if (typeof value !== 'string' || !/^0x[0-9a-fA-F]+$/.test(value)) return null
+  return BigInt(value)
 }
 
-function normalizeBlock(item: unknown) {
-  if (typeof item !== 'object' || item === null) return null
-  const raw = item as BlockscoutItem
+async function rpcCall<T>(method: string, params: unknown[]): Promise<T> {
+  let lastError: unknown = new Error('No Ethereum RPC provider is configured.')
 
-  const height = typeof raw.height === 'number' ? raw.height : Number(raw.height)
-  const hash = typeof raw.hash === 'string' ? raw.hash : null
-  const timestamp = typeof raw.timestamp === 'string' ? raw.timestamp : null
-  const txCountRaw = raw.transactions_count ?? raw.tx_count
-  const transactions_count =
-    typeof txCountRaw === 'number' ? txCountRaw : Number(txCountRaw)
-  const gas_used =
-    raw.gas_used !== undefined && raw.gas_used !== null ? String(raw.gas_used) : null
-  const gas_limit =
-    raw.gas_limit !== undefined && raw.gas_limit !== null ? String(raw.gas_limit) : null
-  const base_fee_per_gas =
-    raw.base_fee_per_gas === null || raw.base_fee_per_gas === undefined
-      ? null
-      : String(raw.base_fee_per_gas)
+  for (const url of RPC_URLS) {
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: AbortSignal.timeout(8000),
+      })
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`)
+      }
+
+      const payload = (await response.json()) as {
+        result?: T
+        error?: { message?: string }
+      }
+
+      if (payload.error) {
+        throw new Error(payload.error.message || 'RPC provider returned an error.')
+      }
+      if (payload.result === undefined) {
+        throw new Error('RPC provider returned no result.')
+      }
+
+      return payload.result
+    } catch (error) {
+      lastError = error
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Unable to reach an Ethereum RPC provider.')
+}
+
+function normalizeBlock(raw: unknown) {
+  if (typeof raw !== 'object' || raw === null) return null
+  const block = raw as RpcBlock
+
+  const height = hexQuantity(block.number)
+  const hash = typeof block.hash === 'string' ? block.hash : null
+  const timestampSeconds = hexQuantity(block.timestamp)
+  const gasUsed = hexQuantity(block.gasUsed)
+  const gasLimit = hexQuantity(block.gasLimit)
+  const baseFee = hexQuantity(block.baseFeePerGas)
+  const transactions = Array.isArray(block.transactions) ? block.transactions : null
+  const minerHash = typeof block.miner === 'string' ? block.miner : null
 
   if (
-    !Number.isSafeInteger(height) ||
+    height === null ||
     !hash ||
-    !timestamp ||
-    !Number.isFinite(Date.parse(timestamp)) ||
-    !Number.isSafeInteger(transactions_count) ||
-    gas_used === null ||
-    gas_limit === null
+    timestampSeconds === null ||
+    !transactions ||
+    gasUsed === null ||
+    gasLimit === null
   ) {
     return null
   }
 
-  let miner: {
-    hash: string
-    name: string | null
-    ens_domain_name: string | null
-  } | null = null
-
-  if (typeof raw.miner === 'object' && raw.miner !== null) {
-    const rawMiner = raw.miner as BlockscoutMiner
-    if (typeof rawMiner.hash === 'string') {
-      miner = {
-        hash: rawMiner.hash,
-        name: toStringOrNull(rawMiner.name),
-        ens_domain_name: toStringOrNull(rawMiner.ens_domain_name),
-      }
-    }
-  }
-
   return {
-    height,
+    height: Number(height),
     hash,
-    timestamp,
-    transactions_count,
-    gas_used,
-    gas_limit,
-    base_fee_per_gas,
-    miner,
+    timestamp: new Date(Number(timestampSeconds) * 1000).toISOString(),
+    transactions_count: transactions.length,
+    gas_used: gasUsed.toString(),
+    gas_limit: gasLimit.toString(),
+    base_fee_per_gas: baseFee === null ? null : baseFee.toString(),
+    miner: minerHash
+      ? {
+          hash: minerHash,
+          name: null,
+          ens_domain_name: null,
+        }
+      : null,
   }
 }
 
 export async function GET() {
   try {
-    const response = await fetch('https://eth.blockscout.com/api/v2/blocks?type=block', {
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'eth-validator-console/1.0',
-      },
-      signal: AbortSignal.timeout(7500),
-    })
+    const latestHex = await rpcCall<string>('eth_blockNumber', [])
+    const latest = hexQuantity(latestHex)
 
-    if (!response.ok) {
+    if (latest === null || latest <= BigInt(0)) {
       return NextResponse.json(
-        { error: `Blockscout returned HTTP ${response.status}.` },
+        { error: 'Ethereum RPC returned an invalid latest block number.' },
         { status: 502 },
       )
     }
 
-    const data: unknown = await response.json()
-    const items =
-      typeof data === 'object' &&
-      data !== null &&
-      Array.isArray((data as { items?: unknown }).items)
-        ? (data as { items: unknown[] }).items
-        : null
+    const heights = Array.from({ length: BLOCK_COUNT }, (_, index) => latest - BigInt(index))
+    const rawBlocks = await Promise.all(
+      heights.map((height) =>
+        rpcCall<unknown>('eth_getBlockByNumber', [`0x${height.toString(16)}`, false]),
+      ),
+    )
 
-    if (!items) {
-      return NextResponse.json(
-        { error: 'Unexpected response format from Blockscout.' },
-        { status: 502 },
-      )
-    }
-
-    const blocks = items
-      .slice(0, 10)
+    const blocks = rawBlocks
       .map(normalizeBlock)
       .filter((block): block is NonNullable<typeof block> => block !== null)
+      .sort((a, b) => b.height - a.height)
 
     if (blocks.length === 0) {
       return NextResponse.json(
-        { error: 'No valid mainnet blocks were returned by Blockscout.' },
+        { error: 'No valid mainnet blocks were returned by the Ethereum RPC provider.' },
         { status: 502 },
       )
     }
@@ -133,8 +149,8 @@ export async function GET() {
   } catch (error) {
     const message =
       error instanceof Error
-        ? `Unable to reach Blockscout: ${error.message}`
-        : 'Unable to reach Blockscout.'
+        ? `Unable to reach an Ethereum RPC provider: ${error.message}`
+        : 'Unable to reach an Ethereum RPC provider.'
     return NextResponse.json({ error: message }, { status: 502 })
   }
 }

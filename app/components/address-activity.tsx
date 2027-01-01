@@ -26,8 +26,11 @@ type AddressPayload = {
   address: string
   balanceWei: string
   balanceEth: string
+  balanceUnavailable?: boolean
   transactions: AddressTx[]
+  transactionsUnavailable?: boolean
   withdrawals: AddressWithdrawal[]
+  withdrawalsUnavailable?: boolean
 }
 
 type ClientSummary = {
@@ -135,8 +138,11 @@ export default function AddressActivity({ address }: { address: string }) {
         address: payload.address ?? target,
         balanceWei: payload.balanceWei ?? '0',
         balanceEth: payload.balanceEth ?? '0',
+        balanceUnavailable: payload.balanceUnavailable === true,
         transactions: Array.isArray(payload.transactions) ? payload.transactions : [],
+        transactionsUnavailable: payload.transactionsUnavailable === true,
         withdrawals: Array.isArray(payload.withdrawals) ? payload.withdrawals : [],
+        withdrawalsUnavailable: payload.withdrawalsUnavailable === true,
       }
     }
 
@@ -239,6 +245,15 @@ export default function AddressActivity({ address }: { address: string }) {
     return data ? data.withdrawals : []
   }, [viewAllCombined, savedList, detailsByAddress, data])
 
+  const txHistoryUnavailable = useMemo(() => {
+    if (viewAllCombined && savedList.length > 1) {
+      return savedList.some(
+        (item) => detailsByAddress[item.address.toLowerCase()]?.transactionsUnavailable === true,
+      )
+    }
+    return data?.transactionsUnavailable === true
+  }, [viewAllCombined, savedList, detailsByAddress, data])
+
   const clientSummaries = useMemo<ClientSummary[]>(() => {
     if (activeTransactions.length === 0) return []
     const map = new Map<
@@ -327,7 +342,8 @@ export default function AddressActivity({ address }: { address: string }) {
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
           {savedList.map((item) => {
             const active = item.address.toLowerCase() === watchedAddress.toLowerCase()
-            const bal = detailsByAddress[item.address.toLowerCase()]?.balanceEth
+            const entry = detailsByAddress[item.address.toLowerCase()]
+            const bal = entry && !entry.balanceUnavailable ? entry.balanceEth : undefined
             const isPrimary = item.address.toLowerCase() === address.toLowerCase()
             return (
               <div
@@ -472,7 +488,8 @@ export default function AddressActivity({ address }: { address: string }) {
             <tbody>
               {savedList.map((item) => {
                 const detail = detailsByAddress[item.address.toLowerCase()]
-                const incomingCount = detail
+                const txsUnavailable = detail?.transactionsUnavailable === true
+                const incomingCount = detail && !txsUnavailable
                   ? detail.transactions.filter((tx) => tx.direction === 'in').length
                   : null
                 const isSelected = item.address.toLowerCase() === watchedAddress.toLowerCase()
@@ -490,16 +507,32 @@ export default function AddressActivity({ address }: { address: string }) {
                       </a>
                     </td>
                     <td style={{ padding: '0.45rem 0.5rem', borderBottom: '1px solid #e8ecf2', whiteSpace: 'nowrap' }}>
-                      {detail ? `${detail.balanceEth} ETH` : 'Loading…'}
+                      {detail
+                        ? detail.balanceUnavailable
+                          ? 'Unavailable'
+                          : `${detail.balanceEth} ETH`
+                        : 'Loading…'}
                     </td>
                     <td style={{ padding: '0.45rem 0.5rem', borderBottom: '1px solid #e8ecf2' }}>
-                      {incomingCount !== null ? incomingCount : '…'}
+                      {detail
+                        ? txsUnavailable
+                          ? '—'
+                          : incomingCount ?? 0
+                        : '…'}
                     </td>
                     <td style={{ padding: '0.45rem 0.5rem', borderBottom: '1px solid #e8ecf2' }}>
-                      {detail ? detail.transactions.length : '…'}
+                      {detail
+                        ? detail.transactionsUnavailable
+                          ? '—'
+                          : detail.transactions.length
+                        : '…'}
                     </td>
                     <td style={{ padding: '0.45rem 0.5rem', borderBottom: '1px solid #e8ecf2' }}>
-                      {detail ? detail.withdrawals.length : '…'}
+                      {detail
+                        ? detail.withdrawalsUnavailable
+                          ? '—'
+                          : detail.withdrawals.length
+                        : '…'}
                     </td>
                     <td style={{ padding: '0.45rem 0.5rem', borderBottom: '1px solid #e8ecf2' }}>
                       <button
@@ -594,7 +627,13 @@ export default function AddressActivity({ address }: { address: string }) {
           Balance for <code>{watchedAddress}</code>
         </div>
         <div style={{ fontSize: '1.4rem', fontWeight: 700, color: '#172033' }}>
-          {data ? `${data.balanceEth} ETH` : isRefreshing ? 'Checking…' : 'Unavailable'}
+          {data
+            ? data.balanceUnavailable
+              ? 'Unavailable'
+              : `${data.balanceEth} ETH`
+            : isRefreshing
+              ? 'Checking…'
+              : 'Unavailable'}
         </div>
         <div style={{ fontSize: '0.8rem', color: '#526078' }}>
           {updatedAt
@@ -617,6 +656,26 @@ export default function AddressActivity({ address }: { address: string }) {
           {error}
         </p>
       )}
+
+      {data &&
+        (data.transactionsUnavailable || data.withdrawalsUnavailable || data.balanceUnavailable) && (
+          <p
+            role="status"
+            style={{
+              padding: '0.75rem',
+              color: '#8a4b08',
+              background: '#fff8e6',
+              borderRadius: '6px',
+              fontSize: '0.9rem',
+            }}
+          >
+            Some explorer data is temporarily unavailable
+            {data.transactionsUnavailable ? ' (transaction history)' : ''}
+            {data.withdrawalsUnavailable ? ' (validator withdrawals)' : ''}
+            {data.balanceUnavailable ? ' (balance)' : ''}. Missing values are shown as
+            &ldquo;Unavailable&rdquo; or &ldquo;—&rdquo; instead of 0.
+          </p>
+        )}
 
       <div style={{ marginBottom: '1rem', minHeight: '3.25rem' }}>
         <div
@@ -654,6 +713,11 @@ export default function AddressActivity({ address }: { address: string }) {
         {!data ? (
           <p style={{ margin: 0, color: '#526078', fontSize: '0.9rem' }}>
             {isRefreshing ? 'Loading incoming client transfers…' : 'Waiting for address data.'}
+          </p>
+        ) : clientSummaries.length === 0 && txHistoryUnavailable ? (
+          <p style={{ margin: 0, color: '#526078', fontSize: '0.9rem' }}>
+            Transaction history is temporarily unavailable from the explorer. Try{' '}
+            <strong>Check deposits now</strong> again in a moment.
           </p>
         ) : clientSummaries.length === 0 ? (
           <p style={{ margin: 0, color: '#526078', fontSize: '0.9rem' }}>
@@ -732,7 +796,10 @@ export default function AddressActivity({ address }: { address: string }) {
                       <td style={{ padding: '0.5rem', borderBottom: '1px solid #e8ecf2' }}>
                         <button
                           type="button"
-                          onClick={() => setWatchedAddress(client.clientAddress)}
+                          onClick={() => {
+                            setWatchedAddress(client.clientAddress)
+                            setViewAllCombined(false)
+                          }}
                           style={{
                             padding: '0.25rem 0.55rem',
                             border: '1px solid #9aa8bd',

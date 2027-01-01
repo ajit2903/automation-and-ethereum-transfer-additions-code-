@@ -5,6 +5,15 @@ export const dynamic = 'force-dynamic'
 const DEFAULT_ADDRESS = '0x9B7625Eb97AC328BAAcBbabCBCB14bcc7f06479C'
 const WEI_PER_ETH = BigInt('1000000000000000000')
 
+const RPC_URLS = [
+  process.env.ETHEREUM_RPC_URL,
+  process.env.ETH_RPC_URL,
+  process.env.CHAINSTACK_RPC_URL,
+  process.env.EXT_PUBLIC_ETH_RPC_URL,
+  'https://ethereum-rpc.publicnode.com',
+  'https://cloudflare-eth.com',
+].filter((url): url is string => typeof url === 'string' && /^https?:\/\//i.test(url))
+
 function isValidEthAddress(value: string) {
   return /^0x[a-fA-F0-9]{40}$/.test(value)
 }
@@ -49,6 +58,15 @@ type RawWithdrawal = {
   timestamp?: unknown
 }
 
+type EthplorerTx = {
+  hash?: unknown
+  timestamp?: unknown
+  from?: unknown
+  to?: unknown
+  rawValue?: unknown
+  success?: unknown
+}
+
 async function fetchJsonWithTimeout(url: string, timeoutMs: number): Promise<unknown | null> {
   try {
     const res = await fetch(url, {
@@ -66,28 +84,107 @@ async function fetchJsonWithTimeout(url: string, timeoutMs: number): Promise<unk
   }
 }
 
+async function rpcCall<T>(method: string, params: unknown[]): Promise<T> {
+  let lastError: unknown = new Error('No Ethereum RPC provider is configured.')
+
+  for (const url of RPC_URLS) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: AbortSignal.timeout(5000),
+      })
+
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+
+      const payload = (await res.json()) as {
+        result?: T
+        error?: { message?: string }
+      }
+
+      if (payload.error) throw new Error(payload.error.message || 'RPC provider returned an error.')
+      if (payload.result === undefined) throw new Error('RPC provider returned no result.')
+
+      return payload.result
+    } catch (error) {
+      lastError = error
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Unable to reach an Ethereum RPC provider.')
+}
+
 async function fetchRpcBalanceWei(address: string): Promise<string | null> {
   try {
-    const res = await fetch('https://ethereum-rpc.publicnode.com', {
-      method: 'POST',
-      cache: 'no-store',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'eth_getBalance',
-        params: [address, 'latest'],
-      }),
-      signal: AbortSignal.timeout(3000),
-    })
-    if (!res.ok) return null
-    const data = (await res.json()) as { result?: unknown }
-    if (typeof data.result === 'string' && /^0x[0-9a-fA-F]+$/.test(data.result)) {
-      return BigInt(data.result).toString()
+    const result = await rpcCall<unknown>('eth_getBalance', [address, 'latest'])
+    if (typeof result === 'string' && /^0x[0-9a-fA-F]+$/.test(result)) {
+      return BigInt(result).toString()
     }
     return null
   } catch {
     return null
+  }
+}
+
+async function fetchEthplorerTransactions(address: string): Promise<EthplorerTx[] | null> {
+  try {
+    const res = await fetch(
+      `https://api.ethplorer.io/getAddressTransactions/${encodeURIComponent(address)}?apiKey=freekey&limit=25`,
+      {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(6000),
+      },
+    )
+    if (!res.ok) return null
+    const data: unknown = await res.json()
+    return Array.isArray(data) ? (data as EthplorerTx[]) : null
+  } catch {
+    return null
+  }
+}
+
+function directionFor(from: string, to: string | null, lowerTarget: string) {
+  const fromMatch = from.toLowerCase() === lowerTarget
+  const toMatch = to?.toLowerCase() === lowerTarget
+  return fromMatch && toMatch ? 'self' : toMatch ? 'in' : fromMatch ? 'out' : 'other'
+}
+
+function normalizeEthplorerTx(item: EthplorerTx, lowerTarget: string) {
+  const hash = typeof item.hash === 'string' ? item.hash : null
+  const from = typeof item.from === 'string' ? item.from : null
+  const to = typeof item.to === 'string' ? item.to : null
+  if (!hash || !from) return null
+
+  const tsSeconds = typeof item.timestamp === 'number' ? item.timestamp : Number(item.timestamp)
+  const timestamp = Number.isFinite(tsSeconds)
+    ? new Date(tsSeconds * 1000).toISOString()
+    : null
+  const rawValue =
+    typeof item.rawValue === 'string'
+      ? item.rawValue
+      : typeof item.rawValue === 'number'
+        ? String(item.rawValue)
+        : ''
+  const valueWei = /^\d+$/.test(rawValue) ? rawValue : '0'
+
+  return {
+    hash,
+    kind: 'normal' as const,
+    timestamp,
+    from,
+    to,
+    valueWei,
+    valueEth: formatWeiToEth(valueWei),
+    status: item.success === false ? 'failed' : 'confirmed',
+    direction: directionFor(from, to, lowerTarget),
   }
 }
 
@@ -122,13 +219,6 @@ export async function GET(request: NextRequest) {
     balanceWei = await fetchRpcBalanceWei(targetAddress)
   }
 
-  if (balanceWei === null && txJson === null && wdJson === null) {
-    return NextResponse.json(
-      { error: 'Ethereum mainnet data providers timed out. Please retry in a few seconds.' },
-      { status: 502 },
-    )
-  }
-
   const lowerTarget = targetAddress.toLowerCase()
 
   const normalizeTx = (item: RawTx, kind: 'normal' | 'internal') => {
@@ -142,11 +232,6 @@ export async function GET(request: NextRequest) {
     const from = extractHash(item.from)
     const to = extractHash(item.to)
     if (!hash || !from) return null
-
-    const fromMatch = from.toLowerCase() === lowerTarget
-    const toMatch = to?.toLowerCase() === lowerTarget
-    const direction =
-      fromMatch && toMatch ? 'self' : toMatch ? 'in' : fromMatch ? 'out' : 'other'
 
     const status =
       typeof item.status === 'string'
@@ -172,7 +257,7 @@ export async function GET(request: NextRequest) {
       valueWei,
       valueEth: formatWeiToEth(valueWei),
       status,
-      direction,
+      direction: directionFor(from, to, lowerTarget),
     }
   }
 
@@ -190,7 +275,9 @@ export async function GET(request: NextRequest) {
       ? ((internalJson as { items: RawTx[] }).items).slice(0, 25)
       : []
 
-  const transactions = [
+  const blockscoutTxAvailable = txJson !== null || internalJson !== null
+
+  let transactions = [
     ...normalItems.map((item) => normalizeTx(item, 'normal')),
     ...internalItems.map((item) => normalizeTx(item, 'internal')),
   ]
@@ -202,12 +289,34 @@ export async function GET(request: NextRequest) {
     })
     .slice(0, 30)
 
+  let transactionsUnavailable = false
+
+  if (!blockscoutTxAvailable) {
+    const ethplorerItems = await fetchEthplorerTransactions(targetAddress)
+
+    if (ethplorerItems !== null) {
+      transactions = ethplorerItems
+        .map((item) => normalizeEthplorerTx(item, lowerTarget))
+        .filter((tx): tx is NonNullable<typeof tx> => tx !== null)
+        .sort((a, b) => {
+          const ta = a.timestamp ? Date.parse(a.timestamp) : 0
+          const tb = b.timestamp ? Date.parse(b.timestamp) : 0
+          return tb - ta
+        })
+        .slice(0, 30)
+    } else {
+      transactionsUnavailable = true
+    }
+  }
+
   const wdItems: RawWithdrawal[] =
     typeof wdJson === 'object' &&
     wdJson !== null &&
     Array.isArray((wdJson as { items?: unknown }).items)
       ? ((wdJson as { items: RawWithdrawal[] }).items).slice(0, 15)
       : []
+
+  const withdrawalsUnavailable = wdJson === null
 
   const withdrawals = wdItems
     .map((item) => {
@@ -236,6 +345,13 @@ export async function GET(request: NextRequest) {
     })
     .filter((wd): wd is NonNullable<typeof wd> => wd !== null)
 
+  if (balanceWei === null && transactionsUnavailable && withdrawalsUnavailable) {
+    return NextResponse.json(
+      { error: 'Ethereum mainnet data providers timed out. Please retry in a few seconds.' },
+      { status: 502 },
+    )
+  }
+
   const finalBalanceWei = balanceWei ?? '0'
 
   return NextResponse.json(
@@ -243,8 +359,11 @@ export async function GET(request: NextRequest) {
       address: targetAddress,
       balanceWei: finalBalanceWei,
       balanceEth: formatWeiToEth(finalBalanceWei),
+      balanceUnavailable: balanceWei === null,
       transactions,
+      transactionsUnavailable,
       withdrawals,
+      withdrawalsUnavailable,
     },
     { status: 200 },
   )

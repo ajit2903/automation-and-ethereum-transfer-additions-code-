@@ -36,9 +36,11 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
           return (
             <button
               key={tab.id}
+              id={`console-tab-${tab.id}`}
               type="button"
               role="tab"
               aria-selected={selected}
+              aria-controls="console-tabpanel"
               onClick={() => setActiveTab(tab.id)}
               style={{
                 padding: '0.55rem 0.9rem',
@@ -59,7 +61,9 @@ export default function OperatorConsole({ defaultAddress }: { defaultAddress: st
       </div>
 
       <div
+        id="console-tabpanel"
         role="tabpanel"
+        aria-labelledby={`console-tab-${activeTab}`}
         style={{
           padding: '1.25rem',
           border: '1px solid #d8deea',

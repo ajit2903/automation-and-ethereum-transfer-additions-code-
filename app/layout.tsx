@@ -3,8 +3,9 @@ import { Analytics } from '@vercel/analytics/next'
 import { SpeedInsights } from '@vercel/speed-insights/next'
 
 export const metadata: Metadata = {
-  title: 'Ethereum Validator Withdrawal Guide',
-  description: 'Guidance for setting a Lighthouse validator withdrawal address.',
+  title: 'Validator & Address Operations Console',
+  description:
+    'Ethereum mainnet address activity, Lighthouse validator fee-recipient console, wallet transfers, and live block feed.',
 }
 
 export default function RootLayout({
