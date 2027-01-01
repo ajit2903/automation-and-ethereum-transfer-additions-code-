@@ -76,6 +76,7 @@ export default function AddressActivity({ address }: { address: string }) {
   const [viewAllCombined, setViewAllCombined] = useState(true)
   const [data, setData] = useState<AddressPayload | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [validationError, setValidationError] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(true)
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
@@ -311,9 +312,10 @@ export default function AddressActivity({ address }: { address: string }) {
     setError(null)
     const trimmed = draftAddress.trim()
     if (!isValidEthAddress(trimmed)) {
-      setError('Enter a valid 42-character 0x Ethereum address to add to your console.')
+      setValidationError('Enter a valid 42-character 0x Ethereum address to add to your console.')
       return
     }
+    setValidationError(null)
     const label = draftLabel.trim() || `Client / Wallet ${savedList.length}`
     const exists = savedList.some((item) => item.address.toLowerCase() === trimmed.toLowerCase())
     if (!exists) {
@@ -426,14 +428,21 @@ export default function AddressActivity({ address }: { address: string }) {
           <input
             type="text"
             placeholder="Add client / old wallet 0x... address"
+            aria-label="Ethereum address"
+            aria-invalid={Boolean(validationError)}
+            aria-describedby={validationError ? 'address-validation-message' : undefined}
             value={draftAddress}
-            onChange={(event) => setDraftAddress(event.target.value)}
+            onChange={(event) => {
+              setDraftAddress(event.target.value)
+              if (validationError) setValidationError(null)
+            }}
             spellCheck={false}
             style={{
               flex: '2 1 260px',
               padding: '0.45rem 0.65rem',
-              border: '1px solid #9aa8bd',
+              border: validationError ? '1px solid #c0362c' : '1px solid #9aa8bd',
               borderRadius: '6px',
+              background: validationError ? '#fff7f6' : '#fff',
               fontFamily: 'monospace',
               fontSize: '0.85rem',
               touchAction: 'manipulation',
@@ -455,6 +464,47 @@ export default function AddressActivity({ address }: { address: string }) {
             Add &amp; Inspect
           </button>
         </form>
+
+        {validationError && (
+          <div
+            id="address-validation-message"
+            role="alert"
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '0.5rem',
+              marginTop: '0.5rem',
+              padding: '0.55rem 0.7rem',
+              border: '1px solid #f0c2bc',
+              borderRadius: '6px',
+              background: '#fff4f2',
+              color: '#8a1c1c',
+              fontSize: '0.83rem',
+              lineHeight: 1.45,
+              maxWidth: '560px',
+            }}
+          >
+            <svg
+              aria-hidden="true"
+              width="16"
+              height="16"
+              viewBox="0 0 20 20"
+              fill="none"
+              style={{ flex: '0 0 auto', marginTop: '0.1rem' }}
+            >
+              <circle cx="10" cy="10" r="8.25" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M10 5.75v5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              <circle cx="10" cy="13.75" r="0.9" fill="currentColor" />
+            </svg>
+            <span>
+              <strong style={{ display: 'block' }}>Invalid address</strong>
+              {validationError}
+              <span style={{ display: 'block', color: '#9b4a42' }}>
+                Expected 0x followed by 40 hexadecimal characters (0-9, a-f).
+              </span>
+            </span>
+          </div>
+        )}
 
         <div style={{ overflowX: 'auto', marginTop: '0.85rem' }}>
           <table
