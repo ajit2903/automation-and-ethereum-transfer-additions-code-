@@ -65,6 +65,36 @@ function getWalletLabelError(rawValue: string): string | null {
   return null
 }
 
+function normalizeWalletLabel(value: string) {
+  return value.trim().toLocaleLowerCase()
+}
+
+function findDuplicateWalletLabel(
+  label: string,
+  savedList: SavedAddress[],
+  excludeAddress?: string,
+): SavedAddress | null {
+  const normalized = normalizeWalletLabel(label)
+  const excluded = excludeAddress?.toLowerCase()
+  return (
+    savedList.find(
+      (item) =>
+        normalizeWalletLabel(item.label) === normalized &&
+        item.address.toLowerCase() !== excluded,
+    ) ?? null
+  )
+}
+
+function getDefaultWalletLabel(savedList: SavedAddress[]) {
+  let index = savedList.length
+  let candidate = `Client / Wallet ${index}`
+  while (findDuplicateWalletLabel(candidate, savedList)) {
+    index += 1
+    candidate = `Client / Wallet ${index}`
+  }
+  return candidate
+}
+
 function shortenHash(value: string) {
   if (value.length <= 16) return value
   return `${value.slice(0, 8)}…${value.slice(-6)}`
@@ -374,15 +404,29 @@ export default function AddressActivity({ address }: { address: string }) {
     event.preventDefault()
     setError(null)
     const trimmed = draftAddress.trim()
-    const nextAddressError = isValidEthAddress(trimmed)
+    const addressIsValid = isValidEthAddress(trimmed)
+    const label = draftLabel.trim() || getDefaultWalletLabel(savedList)
+    const exists =
+      addressIsValid &&
+      savedList.some((item) => item.address.toLowerCase() === trimmed.toLowerCase())
+
+    const nextAddressError = addressIsValid
       ? null
       : 'Enter a valid 42-character 0x Ethereum address to add to your console.'
-    const nextLabelError = getWalletLabelError(draftLabel)
+    let nextLabelError = getWalletLabelError(draftLabel)
+    if (!nextLabelError) {
+      const duplicate = findDuplicateWalletLabel(
+        label,
+        savedList,
+        exists ? trimmed : undefined,
+      )
+      if (duplicate) {
+        nextLabelError = `A tracked wallet is already named “${duplicate.label}”. Choose a different label.`
+      }
+    }
     setValidationError(nextAddressError)
     setLabelError(nextLabelError)
     if (nextAddressError || nextLabelError) return
-    const label = draftLabel.trim() || `Client / Wallet ${savedList.length}`
-    const exists = savedList.some((item) => item.address.toLowerCase() === trimmed.toLowerCase())
     if (!exists) {
       persistSavedList([...savedList, { address: trimmed, label }])
     }
@@ -395,6 +439,7 @@ export default function AddressActivity({ address }: { address: string }) {
     if (target.toLowerCase() === address.toLowerCase()) return
     const next = savedList.filter((item) => item.address.toLowerCase() !== target.toLowerCase())
     persistSavedList(next)
+    setLabelError(null)
     if (watchedAddress.toLowerCase() === target.toLowerCase()) {
       setWatchedAddress(address)
     }
