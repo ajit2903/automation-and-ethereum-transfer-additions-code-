@@ -41,6 +41,10 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
       setError('Enter your Lighthouse Keymanager API URL and bearer token first.')
       return
     }
+    if (!/^https?:\/\//i.test(normalizedBaseUrl)) {
+      setError('Enter a full URL starting with http:// or https:// (for example, http://127.0.0.1:5062).')
+      return
+    }
 
     setIsLoading(true)
     try {
@@ -50,6 +54,13 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
           Accept: 'application/json',
         },
       })
+
+      if (response.status === 401 || response.status === 403) {
+        setError(
+          `Lighthouse rejected the bearer token (HTTP ${response.status}). Paste the token from your Validator Client's api-token.txt without a "Bearer " prefix.`,
+        )
+        return
+      }
 
       if (!response.ok) {
         throw new Error(`Lighthouse returned HTTP ${response.status} when listing keystores.`)
@@ -105,8 +116,9 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
     } catch (connectError) {
       const detail =
         connectError instanceof Error ? connectError.message : 'Unable to connect to Lighthouse.'
+      const appOrigin = window.location.origin
       setError(
-        `${detail} (If running this page over HTTPS against a local http://127.0.0.1:5062 node, your browser may block mixed content or CORS—enable --http-allow-origin on Lighthouse or run the curl commands below on the server.)`,
+        `${detail} Could not reach the Lighthouse Keymanager API. Confirm the Validator Client is running with --http --http-allow-origin=${appOrigin}, allow local-network access if your browser prompts for it, and check that the URL and port match Lighthouse's --http-address and --http-port.`,
       )
     } finally {
       setIsLoading(false)
@@ -125,6 +137,10 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
       setError('Enter your Lighthouse API URL and bearer token.')
       return
     }
+    if (!/^https?:\/\//i.test(normalizedBaseUrl)) {
+      setError('Enter a full Lighthouse API URL starting with http:// or https://.')
+      return
+    }
 
     setUpdatingPubkey(pubkey)
     try {
@@ -139,6 +155,13 @@ export default function LighthouseConsole({ defaultAddress }: { defaultAddress: 
           body: JSON.stringify({ ethaddress: cleanTarget }),
         },
       )
+
+      if (response.status === 401 || response.status === 403) {
+        setError(
+          `Lighthouse rejected the bearer token (HTTP ${response.status}). Re-enter the token from api-token.txt without a "Bearer " prefix.`,
+        )
+        return
+      }
 
       if (!response.ok) {
         const body = await response.text()

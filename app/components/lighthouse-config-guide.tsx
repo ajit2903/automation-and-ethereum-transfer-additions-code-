@@ -1,6 +1,6 @@
 'use client'
 
-import { memo, useCallback, useDeferredValue, useState } from 'react'
+import { memo, useCallback, useDeferredValue, useState, useSyncExternalStore } from 'react'
 
 type LighthouseConfigGuideProps = {
   defaultAddress: string
@@ -8,6 +8,18 @@ type LighthouseConfigGuideProps = {
 
 function isValidEthAddress(value: string) {
   return /^0x[a-fA-F0-9]{40}$/.test(value.trim())
+}
+
+function subscribeToOrigin() {
+  return () => {}
+}
+
+function getBrowserOrigin() {
+  return window.location.origin
+}
+
+function getServerOrigin() {
+  return ''
 }
 
 type CommandBlockProps = {
@@ -74,6 +86,10 @@ export default function LighthouseConfigGuide({ defaultAddress }: LighthouseConf
   const [validatorPubkey, setValidatorPubkey] = useState('')
   const [copiedId, setCopiedId] = useState<string | null>(null)
 
+  const appOrigin =
+    useSyncExternalStore(subscribeToOrigin, getBrowserOrigin, getServerOrigin) ||
+    'https://YOUR_APP_ORIGIN'
+
   const deferredAddress = useDeferredValue(address)
   const deferredPubkey = useDeferredValue(validatorPubkey)
 
@@ -86,8 +102,8 @@ export default function LighthouseConfigGuide({ defaultAddress }: LighthouseConf
     `# Lighthouse Beacon Node`,
     `lighthouse bn --network mainnet --suggested-fee-recipient=${effectiveAddress}`,
     ``,
-    `# Lighthouse Validator Client`,
-    `lighthouse vc --network mainnet --suggested-fee-recipient=${effectiveAddress}`,
+    `# Lighthouse Validator Client (Keymanager API enabled for this app's origin)`,
+    `lighthouse vc --network mainnet --http --http-allow-origin=${appOrigin} --suggested-fee-recipient=${effectiveAddress}`,
   ].join('\n')
 
   const keymanagerSnippet = [
@@ -197,6 +213,13 @@ export default function LighthouseConfigGuide({ defaultAddress }: LighthouseConf
       </div>
 
       <p style={{ marginBottom: 0, color: '#526078', fontSize: '0.9rem' }}>
+        The Validator Client command includes <code>--http</code> and{' '}
+        <code>--http-allow-origin={appOrigin}</code>. Lighthouse needs both flags to accept requests
+        from this page, and the Validator Client must be restarted after adding them. If this
+        page&apos;s origin changes (for example, a different preview URL), copy the command again so
+        the allowed origin matches.
+      </p>
+      <p style={{ marginTop: '0.75rem', marginBottom: 0, color: '#526078', fontSize: '0.9rem' }}>
         Note: Changing <code>--suggested-fee-recipient</code> only directs execution-layer tips and
         builder payouts on <strong>future</strong> blocks your own validator proposes. Previously
         confirmed blocks cannot be rerouted, and this website cannot execute these commands on your
