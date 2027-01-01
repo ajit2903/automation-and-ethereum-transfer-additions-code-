@@ -52,6 +52,19 @@ function isValidEthAddress(value: string) {
   return /^0x[a-fA-F0-9]{40}$/.test(value.trim())
 }
 
+const MAX_WALLET_LABEL_LENGTH = 40
+
+function getWalletLabelError(rawValue: string): string | null {
+  const label = rawValue.trim()
+  if (label.length > MAX_WALLET_LABEL_LENGTH) {
+    return `Wallet label must be ${MAX_WALLET_LABEL_LENGTH} characters or fewer.`
+  }
+  if (/[\u0000-\u001f\u007f]/.test(rawValue)) {
+    return 'Wallet label cannot contain line breaks or control characters.'
+  }
+  return null
+}
+
 function shortenHash(value: string) {
   if (value.length <= 16) return value
   return `${value.slice(0, 8)}…${value.slice(-6)}`
@@ -63,6 +76,55 @@ function formatWeiBigIntToEth(wei: bigint): string {
   if (remainder === BigInt(0)) return whole.toString()
   const frac = remainder.toString().padStart(18, '0').slice(0, 6).replace(/0+$/, '')
   return frac ? `${whole.toString()}.${frac}` : whole.toString()
+}
+
+function FieldValidationMessage({
+  id,
+  title,
+  message,
+  hint,
+}: {
+  id: string
+  title: string
+  message: string
+  hint?: string
+}) {
+  return (
+    <div
+      id={id}
+      role="alert"
+      style={{
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: '0.5rem',
+        padding: '0.55rem 0.7rem',
+        border: '1px solid #f0c2bc',
+        borderRadius: '6px',
+        background: '#fff4f2',
+        color: '#8a1c1c',
+        fontSize: '0.83rem',
+        lineHeight: 1.45,
+      }}
+    >
+      <svg
+        aria-hidden="true"
+        width="16"
+        height="16"
+        viewBox="0 0 20 20"
+        fill="none"
+        style={{ flex: '0 0 auto', marginTop: '0.1rem' }}
+      >
+        <circle cx="10" cy="10" r="8.25" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M10 5.75v5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <circle cx="10" cy="13.75" r="0.9" fill="currentColor" />
+      </svg>
+      <span>
+        <strong style={{ display: 'block' }}>{title}</strong>
+        {message}
+        {hint && <span style={{ display: 'block', color: '#9b4a42' }}>{hint}</span>}
+      </span>
+    </div>
+  )
 }
 
 export default function AddressActivity({ address }: { address: string }) {
@@ -77,6 +139,7 @@ export default function AddressActivity({ address }: { address: string }) {
   const [data, setData] = useState<AddressPayload | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [validationError, setValidationError] = useState<string | null>(null)
+  const [labelError, setLabelError] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(true)
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
@@ -311,11 +374,13 @@ export default function AddressActivity({ address }: { address: string }) {
     event.preventDefault()
     setError(null)
     const trimmed = draftAddress.trim()
-    if (!isValidEthAddress(trimmed)) {
-      setValidationError('Enter a valid 42-character 0x Ethereum address to add to your console.')
-      return
-    }
-    setValidationError(null)
+    const nextAddressError = isValidEthAddress(trimmed)
+      ? null
+      : 'Enter a valid 42-character 0x Ethereum address to add to your console.'
+    const nextLabelError = getWalletLabelError(draftLabel)
+    setValidationError(nextAddressError)
+    setLabelError(nextLabelError)
+    if (nextAddressError || nextLabelError) return
     const label = draftLabel.trim() || `Client / Wallet ${savedList.length}`
     const exists = savedList.some((item) => item.address.toLowerCase() === trimmed.toLowerCase())
     if (!exists) {
@@ -408,46 +473,88 @@ export default function AddressActivity({ address }: { address: string }) {
             display: 'flex',
             flexWrap: 'wrap',
             gap: '0.5rem',
-            alignItems: 'center',
+            alignItems: 'flex-start',
           }}
         >
-          <input
-            type="text"
-            placeholder="Client or old wallet label (optional)"
-            value={draftLabel}
-            onChange={(event) => setDraftLabel(event.target.value)}
+          <div
             style={{
               flex: '1 1 160px',
-              padding: '0.45rem 0.65rem',
-              border: '1px solid #d8deea',
-              borderRadius: '6px',
-              fontSize: '0.85rem',
-              touchAction: 'manipulation',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.25rem',
             }}
-          />
-          <input
-            type="text"
-            placeholder="Add client / old wallet 0x... address"
-            aria-label="Ethereum address"
-            aria-invalid={Boolean(validationError)}
-            aria-describedby={validationError ? 'address-validation-message' : undefined}
-            value={draftAddress}
-            onChange={(event) => {
-              setDraftAddress(event.target.value)
-              if (validationError) setValidationError(null)
-            }}
-            spellCheck={false}
+          >
+            <input
+              type="text"
+              placeholder="Client or old wallet label (optional)"
+              aria-label="Wallet label (optional)"
+              aria-invalid={Boolean(labelError)}
+              aria-describedby={
+                labelError
+                  ? 'label-validation-message label-character-count'
+                  : 'label-character-count'
+              }
+              value={draftLabel}
+              onChange={(event) => {
+                setDraftLabel(event.target.value)
+                if (labelError) setLabelError(null)
+              }}
+              style={{
+                width: '100%',
+                boxSizing: 'border-box',
+                padding: '0.45rem 0.65rem',
+                border: labelError ? '1px solid #c0362c' : '1px solid #d8deea',
+                borderRadius: '6px',
+                background: labelError ? '#fff7f6' : '#fff',
+                fontSize: '0.85rem',
+                touchAction: 'manipulation',
+              }}
+            />
+            <span
+              id="label-character-count"
+              style={{
+                fontSize: '0.74rem',
+                lineHeight: 1.2,
+                color: labelError ? '#8a1c1c' : '#526078',
+                textAlign: 'right',
+              }}
+            >
+              {draftLabel.trim().length}/{MAX_WALLET_LABEL_LENGTH}
+            </span>
+          </div>
+          <div
             style={{
               flex: '2 1 260px',
-              padding: '0.45rem 0.65rem',
-              border: validationError ? '1px solid #c0362c' : '1px solid #9aa8bd',
-              borderRadius: '6px',
-              background: validationError ? '#fff7f6' : '#fff',
-              fontFamily: 'monospace',
-              fontSize: '0.85rem',
-              touchAction: 'manipulation',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.25rem',
             }}
-          />
+          >
+            <input
+              type="text"
+              placeholder="Add client / old wallet 0x... address"
+              aria-label="Ethereum address"
+              aria-invalid={Boolean(validationError)}
+              aria-describedby={validationError ? 'address-validation-message' : undefined}
+              value={draftAddress}
+              onChange={(event) => {
+                setDraftAddress(event.target.value)
+                if (validationError) setValidationError(null)
+              }}
+              spellCheck={false}
+              style={{
+                width: '100%',
+                boxSizing: 'border-box',
+                padding: '0.45rem 0.65rem',
+                border: validationError ? '1px solid #c0362c' : '1px solid #9aa8bd',
+                borderRadius: '6px',
+                background: validationError ? '#fff7f6' : '#fff',
+                fontFamily: 'monospace',
+                fontSize: '0.85rem',
+                touchAction: 'manipulation',
+              }}
+            />
+          </div>
           <button
             type="submit"
             style={{
@@ -465,44 +572,31 @@ export default function AddressActivity({ address }: { address: string }) {
           </button>
         </form>
 
-        {validationError && (
+        {(labelError || validationError) && (
           <div
-            id="address-validation-message"
-            role="alert"
             style={{
               display: 'flex',
-              alignItems: 'flex-start',
+              flexDirection: 'column',
               gap: '0.5rem',
               marginTop: '0.5rem',
-              padding: '0.55rem 0.7rem',
-              border: '1px solid #f0c2bc',
-              borderRadius: '6px',
-              background: '#fff4f2',
-              color: '#8a1c1c',
-              fontSize: '0.83rem',
-              lineHeight: 1.45,
               maxWidth: '560px',
             }}
           >
-            <svg
-              aria-hidden="true"
-              width="16"
-              height="16"
-              viewBox="0 0 20 20"
-              fill="none"
-              style={{ flex: '0 0 auto', marginTop: '0.1rem' }}
-            >
-              <circle cx="10" cy="10" r="8.25" stroke="currentColor" strokeWidth="1.5" />
-              <path d="M10 5.75v5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              <circle cx="10" cy="13.75" r="0.9" fill="currentColor" />
-            </svg>
-            <span>
-              <strong style={{ display: 'block' }}>Invalid address</strong>
-              {validationError}
-              <span style={{ display: 'block', color: '#9b4a42' }}>
-                Expected 0x followed by 40 hexadecimal characters (0-9, a-f).
-              </span>
-            </span>
+            {labelError && (
+              <FieldValidationMessage
+                id="label-validation-message"
+                title="Invalid wallet label"
+                message={labelError}
+              />
+            )}
+            {validationError && (
+              <FieldValidationMessage
+                id="address-validation-message"
+                title="Invalid address"
+                message={validationError}
+                hint="Expected 0x followed by 40 hexadecimal characters (0-9, a-f)."
+              />
+            )}
           </div>
         )}
 
